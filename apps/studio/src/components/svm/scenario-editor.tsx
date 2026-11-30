@@ -2511,7 +2511,7 @@ export default function ScenarioEditor({
 
                                                   setValue(fieldPath, newValue);
                                                 }}
-                                                placeholder={`Enter ${String(field.name)}...`}
+                                                placeholder={`Enter ${recordAt >= 0 ? fieldPath : String(field.name)}...`}
                                                 className={`block w-full rounded-lg border px-4 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 ${
                                                   fieldState === 'override'
                                                     ? 'border-yellow-500 bg-yellow-500/5 focus:border-yellow-400 focus:ring-yellow-500/50'

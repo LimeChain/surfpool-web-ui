@@ -645,7 +645,7 @@ it('writes an indexed raw-layout field to the entry picked, bounded by its recor
   fireEvent.change(entry, { target: { value: '200' } });
   expect(entry).toHaveValue(95);
   fireEvent.change(entry, { target: { value: '05' } });
-  fireEvent.change(screen.getByPlaceholderText('Enter prices.0.price...'), { target: { value: '1835008000000' } });
+  fireEvent.change(screen.getByPlaceholderText('Enter prices.5.price...'), { target: { value: '1835008000000' } });
 
   expect((await savedOverride()).values).toEqual({ 'prices.5.price': 1835008000000 });
 });
@@ -653,7 +653,7 @@ it('writes an indexed raw-layout field to the entry picked, bounded by its recor
 it("shows a saved indexed key's record and value, and saves the key unchanged and exact", async () => {
   await openScorchPrice({ 'prices.5.price': new LosslessNumber('18446744073709420544') });
 
-  const price = await screen.findByPlaceholderText('Enter prices.0.price...');
+  const price = await screen.findByPlaceholderText('Enter prices.5.price...');
   await waitFor(() => expect((price as HTMLInputElement).value).toBe('18446744073709420544'));
   expect(screen.getByLabelText('prices entry')).toHaveValue(5);
 
