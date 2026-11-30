@@ -1,11 +1,12 @@
 import { getProtocolIcon } from '@/lib/protocol-icons';
-import { ArrowRightIcon } from '@heroicons/react/24/solid';
+import { ArrowRightIcon, ScaleIcon } from '@heroicons/react/24/solid';
 import Image from 'next/image';
 
 interface ScenarioPresetsProps {
   onPumpGraduationSelect: () => void;
   onPumpSwapPriceShockSelect: () => void;
   onPhoenixStateSelect: () => void;
+  onPmmFairValueSelect: () => void;
   onWhirlpoolStateSelect: () => void;
 }
 
@@ -13,6 +14,7 @@ export default function ScenarioPresets({
   onPumpGraduationSelect,
   onPumpSwapPriceShockSelect,
   onPhoenixStateSelect,
+  onPmmFairValueSelect,
   onWhirlpoolStateSelect,
 }: ScenarioPresetsProps) {
   return (
@@ -73,6 +75,24 @@ export default function ScenarioPresets({
             </span>
           </span>
           <ArrowRightIcon className="size-4 shrink-0 text-zinc-600 transition-colors group-hover:text-cyan-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onPmmFairValueSelect}
+          className="group flex items-center gap-4 rounded-2xl border border-zinc-700/50 bg-zinc-900/60 p-4 text-left shadow-lg shadow-black/10 transition-colors hover:border-fuchsia-500/40 hover:bg-zinc-900"
+        >
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800 ring-1 ring-zinc-700/70">
+            {/* The preset covers every PMM, so it shows the fair value it sets rather than one protocol's logo. */}
+            <ScaleIcon className="size-6 text-zinc-300 transition-colors group-hover:text-fuchsia-400" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-zinc-100">PMM fair value</span>
+            <span className="mt-1 block text-sm leading-5 text-zinc-500">
+              Choose a PMM and market and set its fair value.
+            </span>
+          </span>
+          <ArrowRightIcon className="size-4 shrink-0 text-zinc-600 transition-colors group-hover:text-fuchsia-400" />
         </button>
 
         <button
