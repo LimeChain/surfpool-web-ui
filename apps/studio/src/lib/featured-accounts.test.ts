@@ -6,6 +6,7 @@ import {
   resolveFeaturedAccount,
 } from './featured-accounts';
 import { BISONFI_FEATURED_MARKETS } from './pmms/bisonfi';
+import { SCORCH_FEATURED_PAIRS, SCORCH_FEATURED_TOKENS } from './pmms/scorch';
 import { SOLFI_FEATURED_MARKETS } from './pmms/solfi';
 
 const [sol, usdt] = SOLFI_FEATURED_MARKETS;
@@ -23,6 +24,21 @@ describe('getFeaturedAccounts', () => {
     );
     expect(getFeaturedAccounts('kamino-reserve-config')).toBeUndefined();
     expect(getFeaturedAccounts('constructor')).toBeUndefined();
+  });
+
+  it('offers each Scorch template the account kind it writes, and the oracle template none', () => {
+    const assets = SCORCH_FEATURED_TOKENS.map((token) => token.asset);
+    for (const templateId of ['scorch-asset-spread', 'scorch-price-band', 'scorch-asset-status']) {
+      expect(values(templateId)).toEqual(assets);
+    }
+    for (const templateId of ['scorch-pair-spread', 'scorch-pair-status']) {
+      expect(values(templateId)).toEqual(SCORCH_FEATURED_PAIRS.map((pair) => pair.pair));
+    }
+    expect(values('scorch-vault-balance')).toEqual(SCORCH_FEATURED_TOKENS.map((token) => token.vault));
+    expect(getFeaturedAccounts('scorch-oracle-price')).toBeUndefined();
+    expect(resolveFeaturedAccount('scorch-pair-status', { pubkey: '' }, ' typed-pair ')).toEqual({
+      pubkey: 'typed-pair',
+    });
   });
 
   it('offers every BisonFi template the featured pools it writes', () => {
@@ -67,6 +83,8 @@ describe('getProtocolAiContext', () => {
   it("returns a registered protocol's context and nothing for any other protocol", () => {
     expect(getProtocolAiContext('solfi')).toContain(sol.quoteVault);
     expect(getProtocolAiContext('bisonfi')).toContain(bisonSol.market);
+    expect(getProtocolAiContext('scorch')).toContain(SCORCH_FEATURED_PAIRS[3].pair);
+    expect(getProtocolAiContext('scorch')).toContain(SCORCH_FEATURED_TOKENS[0].vault);
     expect(getProtocolAiContext('kamino')).toBeUndefined();
   });
 });

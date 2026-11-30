@@ -584,6 +584,15 @@ describe('buildAiPrompt', () => {
     expect(result).toContain('USDC vault');
   });
 
+  it('names Scorch and adds its featured pair, asset and vault addresses', () => {
+    const result = buildAiPrompt('halt SOL on every Scorch pair', new Set(['scorch']));
+
+    expect(result).toContain('Use only these protocols: Scorch.');
+    expect(result).toContain('pair FnhxUP3dcQbypCUmGWw55ijxPBxifPT558UQSCYDfcCU');
+    expect(result).toContain('asset 85Etk23kFtyt265MQjyUgzJYZ7u5o2EVNdjDmuNySbGi');
+    expect(result).toContain('vault 44GW6aFire4Fd72h4QqjenNKrQLjfnApHhWYXo3S1gvp');
+  });
+
   it('adds the featured BisonFi market addresses', () => {
     const result = buildAiPrompt('set SOL/USDC depth to 3 SOL and 5 USDC', new Set(['bisonfi']));
 

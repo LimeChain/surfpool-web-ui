@@ -1,5 +1,6 @@
 import { createTemplateScenario, fetchScenarioTemplates } from '@/lib/pmm-fair-value';
 import { BISONFI_FEATURED_MARKETS } from '@/lib/pmms/bisonfi';
+import { SCORCH_FEATURED_PAIRS } from '@/lib/pmms/scorch';
 import { SOLFI_FEATURED_MARKETS } from '@/lib/pmms/solfi';
 import { PublicKey } from '@solana/web3.js';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -68,6 +69,11 @@ vi.mock('@surfpool/ui', async () => {
       );
     },
     ListboxOption: ({ children, ...props }: any) => <option {...props}>{children}</option>,
+    Switch: ({ onChange, color, ...props }: any) => {
+      const handleChange = (event: any) => onChange(event.target.checked);
+
+      return <input type="checkbox" role="switch" {...props} onChange={handleChange} />;
+    },
   };
 });
 
@@ -132,6 +138,7 @@ describe('PmmFairValueDialog', () => {
     expect(fetchTemplatesMock).toHaveBeenCalledWith('http://studio');
     expect(optionNames('PMM protocol')).toEqual(['BisonFi']);
     expect(marketNames()).toEqual(FEATURED);
+    expect(screen.getByRole('switch', { name: 'Fetch before use' })).toBeChecked();
   });
 
   it('searches the markets by pair, ignoring spaces and case, and by address', async () => {
@@ -401,5 +408,109 @@ describe('PmmFairValueDialog with SolFi', () => {
 
     expect(await screen.findByText('Price has more decimals than this market supports, at most 7')).toBeInTheDocument();
     expect(createScenarioMock).not.toHaveBeenCalled();
+  });
+});
+
+const SCORCH_CORE = 'ojh19ojaKduoJZuaJADhcVGp4xt1TcdAvZmpVsCorch';
+const SCORCH_ORACLE = 'HLixVmXdBqzP1sXT9au4BHcvUjDgx5ev16cEJdd9tUSM';
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+// A surfnet serving Scorch's SOL/USDC pair, the two asset accounts and the oracle rows of SOL (index 2,
+// scale 10000) and USDC (index 1, scale 100, stored word of plain 1001060 from mainnet).
+const stubScorchSurfnet = () => {
+  const pair = new Uint8Array(658);
+  pair[0] = 2;
+  pair.set(new PublicKey(SOL_MINT).toBytes(), 16);
+  pair.set(new PublicKey(USDC).toBytes(), 82);
+  const asset = (index: number, decimals: number) => {
+    const data = new Uint8Array(624);
+    data[0] = 1;
+    data[14] = index;
+    data[615] = decimals;
+    return data;
+  };
+  const oracle = new Uint8Array(4144);
+  const view = new DataView(oracle.buffer);
+  view.setBigUint64(210 + 32, BigInt('0xbe4677412dc9ecc3'), true);
+  view.setBigUint64(218 + 32, BigInt(100), true);
+  view.setBigUint64(218 + 64, BigInt(10000), true);
+  const owned = (data: Uint8Array) => ({ owner: SCORCH_CORE, data: [base64(data), 'base64'] });
+  const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
+    const { method, params } = JSON.parse(init.body);
+    const mint = params[1].filters?.[1].memcmp.bytes;
+    const result =
+      method === 'getProgramAccounts'
+        ? [{ pubkey: `asset-${mint}` }]
+        : params[0].startsWith('asset-')
+          ? { value: owned(params[0] === `asset-${SOL_MINT}` ? asset(2, 9) : asset(1, 6)) }
+          : { value: owned(params[0] === SCORCH_ORACLE ? oracle : pair) };
+    return { ok: true, json: async () => ({ result }) };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+};
+
+describe('PmmFairValueDialog with Scorch', () => {
+  beforeEach(() => {
+    fetchTemplatesMock.mockResolvedValue([{ id: 'scorch-oracle-price' }]);
+  });
+
+  it('reads a featured pair live only when the scenario is built, and prices the first token in USD', async () => {
+    const onCreated = vi.fn();
+    createScenarioMock.mockResolvedValue({ id: 'scenario-id' });
+    const fetchMock = stubScorchSurfnet();
+    renderDialog(onCreated);
+
+    expect(await screen.findByLabelText('Price of SOL in USDC')).toBeInTheDocument();
+    expect(optionNames('PMM protocol')).toEqual(['Scorch']);
+    expect(marketNames()).toEqual(['SOL / USDC', 'SOL / USDT', 'cbBTC / USDC', 'PUMP / USDC']);
+    expect(screen.getByText(/moves every Scorch pair of the first token/)).toBeInTheDocument();
+    // The prices come from the local VM, so the scenario changes that state without a fetch by default.
+    expect(screen.getByRole('switch', { name: 'Fetch before use' })).not.toBeChecked();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Price of SOL in USDC'), { target: { value: '150' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create scenario' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('scenario-id'));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).params[0]).toBe(SCORCH_FEATURED_PAIRS[0].pair);
+    const [, scenario] = createScenarioMock.mock.calls[0] as [string, { name: string; overrides: any[] }];
+    expect(scenario.name).toBe('Scorch SOL / USDC fair value 150');
+    expect(scenario.overrides).toHaveLength(2);
+    expect(scenario.overrides[0]).toMatchObject({
+      templateId: 'scorch-oracle-price',
+      account: { pubkey: SCORCH_ORACLE },
+      fetchBeforeUse: false,
+    });
+    // 15015900 × 10^9 / (10000 × 10^10) = $150.159 per SOL, times 2^80, rounded
+    expect(scenario.overrides[1]).toMatchObject({
+      templateId: 'scorch-price-band',
+      account: { pubkey: `asset-${SOL_MINT}` },
+      values: { reference_price: '181531092147513102244704682' },
+      fetchBeforeUse: false,
+    });
+    // 150 × 1001060 × 10^6 × 10000 / (100 × 10^9) = 15015900, times 131072
+    expect(String(scenario.overrides[0].values['prices.2.price'])).toBe('1968164044800');
+    // Both accounts were read one by one, which is what loads them into the local VM.
+    const read = fetchMock.mock.calls
+      .map(([, init]) => JSON.parse(init.body))
+      .filter((request) => request.method === 'getAccountInfo')
+      .map((request) => request.params[0]);
+    expect(read).toEqual(expect.arrayContaining([SCORCH_ORACLE, `asset-${SOL_MINT}`]));
+  });
+
+  it('fetches before use when the switch is turned on', async () => {
+    createScenarioMock.mockResolvedValue({ id: 'scenario-id' });
+    stubScorchSurfnet();
+    const onCreated = vi.fn();
+    renderDialog(onCreated);
+
+    await screen.findByLabelText('Price of SOL in USDC');
+    fireEvent.click(screen.getByRole('switch', { name: 'Fetch before use' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create scenario' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('scenario-id'));
+    const [, scenario] = createScenarioMock.mock.calls[0] as [string, { overrides: any[] }];
+    expect(scenario.overrides.map((override) => override.fetchBeforeUse)).toEqual([true, true]);
   });
 });

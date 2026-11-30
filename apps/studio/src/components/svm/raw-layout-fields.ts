@@ -1,6 +1,7 @@
 type RawLayoutProperty = {
   path: string;
   encoding?: string | Record<string, unknown>;
+  index?: { count: number; stride: number };
 };
 
 type RawLayoutTemplate = {
@@ -17,5 +18,6 @@ export function getFieldsFromRawLayout(template: RawLayoutTemplate | null | unde
       typeof property.encoding === 'string'
         ? property.encoding
         : Object.keys(property.encoding ?? {})[0]?.replace(/_strided$/, '') || 'u64',
+    index: property.index,
   }));
 }

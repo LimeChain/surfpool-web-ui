@@ -40,6 +40,7 @@ describe('getProtocolIcon', () => {
     expect(getProtocolIcon('pyth')).toBe('/assets/pyth.svg');
     expect(getProtocolIcon('solfi')).toBe('/assets/solfi-badged.png');
     expect(getProtocolIcon('phoenix-eternal')).toBe('/assets/phoenix.svg');
+    expect(getProtocolIcon('scorch')).toBe('/assets/scorch.svg');
   });
 
   it('returns default fallback for unknown protocol', () => {
