@@ -28,10 +28,15 @@ describe('getFeaturedAccounts', () => {
 
   it('offers each Scorch template the account kind it writes, and the oracle template none', () => {
     const assets = SCORCH_FEATURED_TOKENS.map((token) => token.asset);
-    for (const templateId of ['scorch-asset-spread', 'scorch-price-band', 'scorch-asset-status']) {
+    for (const templateId of [
+      'scorch-asset-spread',
+      'scorch-asset-size-impact',
+      'scorch-price-band',
+      'scorch-asset-status',
+    ]) {
       expect(values(templateId)).toEqual(assets);
     }
-    for (const templateId of ['scorch-pair-spread', 'scorch-pair-status']) {
+    for (const templateId of ['scorch-pair-spread', 'scorch-pair-size-impact', 'scorch-pair-status']) {
       expect(values(templateId)).toEqual(SCORCH_FEATURED_PAIRS.map((pair) => pair.pair));
     }
     expect(values('scorch-vault-balance')).toEqual(SCORCH_FEATURED_TOKENS.map((token) => token.vault));

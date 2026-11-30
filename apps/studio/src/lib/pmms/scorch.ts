@@ -94,9 +94,11 @@ export const SCORCH_FEATURED: FeaturedProtocol = {
   protocol: 'scorch',
   templates: {
     'scorch-asset-spread': scorchAssets,
+    'scorch-asset-size-impact': scorchAssets,
     'scorch-price-band': scorchAssets,
     'scorch-asset-status': scorchAssets,
     'scorch-pair-spread': scorchPairs,
+    'scorch-pair-size-impact': scorchPairs,
     'scorch-pair-status': scorchPairs,
     'scorch-vault-balance': scorchVaults,
   },
