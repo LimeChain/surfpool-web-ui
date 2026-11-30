@@ -1,4 +1,5 @@
 import { BISONFI_FAIR_VALUE } from './pmms/bisonfi';
+import { SCORCH_FAIR_VALUE } from './pmms/scorch';
 import { SOLFI_FAIR_VALUE } from './pmms/solfi';
 import { serializeScenarioJson, toScenarioNumber } from './scenarios-api';
 
@@ -24,6 +25,13 @@ export type PmmFairValueAdapter = {
   label: string;
   /** Template the surfnet must serve for this adapter to be offered. */
   marketTemplateId: string;
+  /** Shown under the price, for what the price changes beyond the picked market. */
+  note?: string;
+  /**
+   * Reads featured markets too with `readMarket` when the scenario is built, for overrides computed from the
+   * local VM's state. Such a scenario does not fetch before use by default, so it changes the state it read.
+   */
+  readsMarketWhenBuilt?: boolean;
   /** Markets the preset offers; any other market is typed as an address and read by `readMarket`. */
   markets: PmmMarketOption[];
   buildOverrides: (market: PmmMarketOption, price: string) => PmmFairValueOverride[];
@@ -63,7 +71,12 @@ export function marketPairLabel(market: PmmMarketOption | undefined): string {
   return base && quote ? `Price of ${base} in ${quote}` : 'Price in quote tokens';
 }
 
-export function buildPmmFairValueScenario(adapter: PmmFairValueAdapter, market: PmmMarketOption, price: string) {
+export function buildPmmFairValueScenario(
+  adapter: PmmFairValueAdapter,
+  market: PmmMarketOption,
+  price: string,
+  fetchBeforeUse = true
+) {
   const normalizedPrice = price.trim();
   const marketName =
     typeof market.metadata?.pair === 'string' ? market.metadata.pair.replace('/', ' / ') : market.label;
@@ -79,7 +92,7 @@ export function buildPmmFairValueScenario(adapter: PmmFairValueAdapter, market: 
     ),
     scenarioRelativeSlot: 0,
     enabled: true,
-    fetchBeforeUse: true,
+    fetchBeforeUse,
   }));
 
   return {
@@ -95,4 +108,5 @@ export function buildPmmFairValueScenario(adapter: PmmFairValueAdapter, market: 
 export const PMM_FAIR_VALUE_ADAPTERS: Record<PmmProtocol, PmmFairValueAdapter> = {
   [SOLFI_FAIR_VALUE.protocol]: SOLFI_FAIR_VALUE,
   [BISONFI_FAIR_VALUE.protocol]: BISONFI_FAIR_VALUE,
+  [SCORCH_FAIR_VALUE.protocol]: SCORCH_FAIR_VALUE,
 };

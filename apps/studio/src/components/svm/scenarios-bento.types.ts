@@ -70,6 +70,13 @@ export const exampleScenarios: ExampleScenario[] = [
     protocols: ['bisonfi', 'whirlpool'],
   },
   {
+    label: 'Scorch SOL Crash',
+    prompt:
+      "Create an editable Scorch scenario where SOL crashes to $50 on every Scorch pair. Set SOL's oracle price to $50 and its reference price to $50 too, so the price band does not refuse the fills, and limit Scorch's USDC vault to 25 USDC, so it pays at most that much for SOL sold to it.",
+    icon: '🔥',
+    protocols: ['scorch'],
+  },
+  {
     label: 'Triangular Arbitrage',
     prompt:
       'Create a triangular arbitrage opportunity across BTC/USD, ETH/USD, and ETH/BTC price feeds that yields a profitable trading cycle',

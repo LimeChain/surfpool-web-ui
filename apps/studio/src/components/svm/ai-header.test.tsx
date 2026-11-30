@@ -96,6 +96,7 @@ describe('AIHeader', () => {
     expect(screen.getByText('PumpSwap Price Shock')).toBeInTheDocument();
     expect(screen.getByText('SolFi Risk-Off')).toBeInTheDocument();
     expect(screen.getByText('Cross-Pair Arbitrage')).toBeInTheDocument();
+    expect(screen.getByText('Scorch SOL Crash')).toBeInTheDocument();
     expect(screen.getByText('Phoenix Price Shock')).toBeInTheDocument();
   });
 

@@ -129,6 +129,7 @@ const ENABLED_PROTOCOLS = [
   'PumpSwap',
   'SolFi',
   'BisonFi',
+  'Scorch',
   // Kamino: one entry per program, since each has its own IDL and program id
   'kamino',
   'kamino-scope',
@@ -2202,6 +2203,38 @@ export default function ScenarioEditor({
                                         );
                                       };
 
+                                      const entryFromValues = (arrayPath: string): string | undefined =>
+                                        [...modifiedFields, ...Object.keys(accountData)]
+                                          .filter((prop: string) => prop.startsWith(arrayPath + '.'))
+                                          .map((prop: string) => prop.slice(arrayPath.length + 1).split('.')[0])
+                                          .find((segment: string) => /^\d+$/.test(segment));
+
+                                      // A raw-layout record count bounds the entry, written as the backend spells it.
+                                      const handleEntryChange =
+                                        (arrayPath: string, count?: number) =>
+                                        (e: React.ChangeEvent<HTMLInputElement>) => {
+                                          const digits = e.target.value.replace(/[^0-9]/g, '') || '0';
+                                          setArrayEntryIndex((prev) => ({
+                                            ...prev,
+                                            [arrayPath]: count ? String(Math.min(Number(digits), count - 1)) : digits,
+                                          }));
+                                        };
+
+                                      const renderEntryInput = (arrayPath: string, entry: string, count?: number) => (
+                                        <span className="ml-auto flex items-center gap-1 text-xs font-normal text-zinc-400">
+                                          entry
+                                          <input
+                                            type="number"
+                                            aria-label={`${arrayPath} entry`}
+                                            min={0}
+                                            max={count ? count - 1 : undefined}
+                                            value={entry}
+                                            onChange={handleEntryChange(arrayPath, count)}
+                                            className="w-20 rounded border border-zinc-600/50 bg-zinc-900/60 px-2 py-1 text-right text-zinc-200 focus:border-yellow-500 focus:outline-none"
+                                          />
+                                        </span>
+                                      );
+
                                       // Recursive function to render fields
                                       const renderField = (
                                         field: any,
@@ -2209,7 +2242,23 @@ export default function ScenarioEditor({
                                         depth: number = 0
                                       ): React.ReactNode => {
                                         const typeInfo = getFieldTypeInfo(field, selectedAction.template?.idl);
-                                        const fieldPath = path ? `${path}.${field.name}` : field.name;
+                                        // A raw-layout field repeated in records writes the record its entry picks
+                                        // in place of the `0` its path declares.
+                                        const segments = String(field.name).split('.');
+                                        const recordAt = field.index ? segments.indexOf('0') : -1;
+                                        const recordsPath = segments.slice(0, recordAt).join('.');
+                                        const record =
+                                          recordAt < 0
+                                            ? ''
+                                            : (arrayEntryIndex[recordsPath] ?? entryFromValues(recordsPath) ?? '0');
+                                        const fieldPath =
+                                          recordAt >= 0
+                                            ? segments
+                                                .map((segment, i) => (i === recordAt ? record : segment))
+                                                .join('.')
+                                            : path
+                                              ? `${path}.${field.name}`
+                                              : field.name;
 
                                         logger.log(
                                           '🔍 Rendering field:',
@@ -2240,13 +2289,7 @@ export default function ScenarioEditor({
                                             )
                                           );
 
-                                          const indexFromValues: string | undefined = [
-                                            ...modifiedFields,
-                                            ...Object.keys(accountData),
-                                          ]
-                                            .filter((prop: string) => prop.startsWith(fieldPath + '.'))
-                                            .map((prop: string) => prop.slice(fieldPath.length + 1).split('.')[0])
-                                            .find((segment: string) => /^\d+$/.test(segment));
+                                          const indexFromValues = entryFromValues(fieldPath);
 
                                           const activeIndex =
                                             arrayEntryIndex[fieldPath] ?? indexFromValues ?? declaredIndices[0] ?? '0';
@@ -2273,21 +2316,7 @@ export default function ScenarioEditor({
                                                   <span className="text-xs font-normal text-zinc-500">
                                                     ({String(typeInfo.type)})
                                                   </span>
-                                                  <span className="ml-auto flex items-center gap-1 text-xs font-normal text-zinc-400">
-                                                    entry
-                                                    <input
-                                                      type="number"
-                                                      min={0}
-                                                      value={activeIndex}
-                                                      onChange={(e) =>
-                                                        setArrayEntryIndex((prev) => ({
-                                                          ...prev,
-                                                          [fieldPath]: e.target.value.replace(/[^0-9]/g, '') || '0',
-                                                        }))
-                                                      }
-                                                      className="w-20 rounded border border-zinc-600/50 bg-zinc-900/60 px-2 py-1 text-right text-zinc-200 focus:border-yellow-500 focus:outline-none"
-                                                    />
-                                                  </span>
+                                                  {renderEntryInput(fieldPath, activeIndex)}
                                                 </label>
                                                 <div className="space-y-3 pl-3">{indexChildren}</div>
                                               </div>
@@ -2386,13 +2415,13 @@ export default function ScenarioEditor({
                                         };
 
                                         // Get label and description from property metadata
-                                        const propertyMeta = getPropertyMeta(fieldPath);
+                                        const propertyMeta = getPropertyMeta(recordAt < 0 ? fieldPath : field.name);
                                         const displayLabel = propertyMeta.label || String(field.name);
                                         const displayDescription = propertyMeta.description;
 
                                         return (
                                           <div
-                                            key={fieldPath}
+                                            key={recordAt < 0 ? fieldPath : field.name}
                                             className="space-y-2"
                                             style={{ marginLeft: `${depth * 12}px` }}
                                           >
@@ -2407,6 +2436,8 @@ export default function ScenarioEditor({
                                                 )}
                                               </div>
                                               <div className="ml-2 flex items-center gap-2">
+                                                {recordAt >= 0 &&
+                                                  renderEntryInput(recordsPath, record, field.index.count)}
                                                 {fieldState === 'override' && (
                                                   <>
                                                     <span className="rounded-full bg-yellow-500/20 px-2 py-0.5 text-xs font-medium text-yellow-500">
@@ -2480,7 +2511,7 @@ export default function ScenarioEditor({
 
                                                   setValue(fieldPath, newValue);
                                                 }}
-                                                placeholder={`Enter ${String(field.name)}...`}
+                                                placeholder={`Enter ${recordAt >= 0 ? fieldPath : String(field.name)}...`}
                                                 className={`block w-full rounded-lg border px-4 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 ${
                                                   fieldState === 'override'
                                                     ? 'border-yellow-500 bg-yellow-500/5 focus:border-yellow-400 focus:ring-yellow-500/50'

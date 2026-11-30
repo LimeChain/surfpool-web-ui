@@ -1,6 +1,7 @@
 import { fetchDynamicRefOptions } from '@/lib/scenarios-api';
 import { comboboxResults } from '@/test-utils';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LosslessNumber } from 'lossless-json';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ScenarioEditor from './scenario-editor';
 
@@ -581,6 +582,85 @@ it('sends a typed u128 past u64 as a decimal string, the only form the backend r
   });
 
   expect((await savedOverride()).values).toEqual({ wide_value: '15474250491067253436239052800' });
+});
+
+const SCORCH_ORACLE = 'HLixVmXdBqzP1sXT9au4BHcvUjDgx5ev16cEJdd9tUSM';
+const oraclePriceTemplate = {
+  id: 'scorch-oracle-price',
+  name: 'Override Oracle Price',
+  protocol: 'Scorch',
+  description: 'Move one token price',
+  rawLayout: true,
+  address: { pubkey: SCORCH_ORACLE },
+  properties: [
+    {
+      path: 'prices.0.price',
+      offset: 210,
+      index: { count: 96, stride: 32 },
+      encoding: { u64_xor: { mask: 1 } },
+      label: 'Price',
+    },
+  ],
+};
+
+// Opens a saved Scorch price override the way a backend scenario reaches the editor.
+async function openScorchPrice(values: Record<string, unknown>) {
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [oraclePriceTemplate] : {}),
+  }));
+  const action = {
+    protocolId: 'scorch',
+    actionId: oraclePriceTemplate.id,
+    protocol: 'Scorch',
+    action: oraclePriceTemplate.name,
+    account: { pubkey: SCORCH_ORACLE },
+    overrides: values,
+    modifiedFields: Object.keys(values),
+  };
+  render(
+    <ScenarioEditor
+      scenarioId="scorch-price"
+      initialSteps={[{ id: 'slot', name: 'Slot', type: 'slot', actions: [action] }]}
+    />
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`Scorch: ${oraclePriceTemplate.name}`));
+  fireEvent.click(await screen.findByText(oraclePriceTemplate.name));
+}
+
+const patchBody = () =>
+  waitFor(() => {
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(call).toBeDefined();
+    return call![1].body as string;
+  });
+
+it('writes an indexed raw-layout field to the entry picked, bounded by its record count', async () => {
+  await openScorchPrice({});
+
+  const entry = await screen.findByLabelText('prices entry');
+  expect(entry).toHaveValue(0);
+  expect(screen.getByText('Price')).toBeInTheDocument();
+  fireEvent.change(entry, { target: { value: '200' } });
+  expect(entry).toHaveValue(95);
+  fireEvent.change(entry, { target: { value: '05' } });
+  fireEvent.change(screen.getByPlaceholderText('Enter prices.5.price...'), { target: { value: '1835008000000' } });
+
+  expect((await savedOverride()).values).toEqual({ 'prices.5.price': 1835008000000 });
+});
+
+it("shows a saved indexed key's record and value, and saves the key unchanged and exact", async () => {
+  await openScorchPrice({ 'prices.5.price': new LosslessNumber('18446744073709420544') });
+
+  const price = await screen.findByPlaceholderText('Enter prices.5.price...');
+  await waitFor(() => expect((price as HTMLInputElement).value).toBe('18446744073709420544'));
+  expect(screen.getByLabelText('prices entry')).toHaveValue(5);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Update Action' }));
+  const body = await patchBody();
+  expect(body).toContain('"values":{"prices.5.price":18446744073709420544}');
+  expect(body).not.toContain('prices.0.price');
 });
 
 const rpcCalls = () =>
