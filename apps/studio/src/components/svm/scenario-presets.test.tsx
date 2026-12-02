@@ -11,6 +11,7 @@ describe('ScenarioPresets', () => {
         onPumpGraduationSelect={onPumpGraduationSelect}
         onPumpSwapPriceShockSelect={vi.fn()}
         onPhoenixStateSelect={vi.fn()}
+        onPmmFairValueSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
       />
     );
@@ -27,6 +28,7 @@ describe('ScenarioPresets', () => {
         onPumpGraduationSelect={vi.fn()}
         onPumpSwapPriceShockSelect={onPumpSwapPriceShockSelect}
         onPhoenixStateSelect={vi.fn()}
+        onPmmFairValueSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
       />
     );
@@ -43,12 +45,30 @@ describe('ScenarioPresets', () => {
         onPumpGraduationSelect={vi.fn()}
         onPumpSwapPriceShockSelect={vi.fn()}
         onPhoenixStateSelect={onPhoenixStateSelect}
+        onPmmFairValueSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Phoenix state/i }));
 
     expect(onPhoenixStateSelect).toHaveBeenCalledOnce();
+  });
+
+  it('opens the PMM fair-value preset', () => {
+    const onPmmFairValueSelect = vi.fn();
+
+    render(
+      <ScenarioPresets
+        onPumpGraduationSelect={vi.fn()}
+        onPumpSwapPriceShockSelect={vi.fn()}
+        onPhoenixStateSelect={vi.fn()}
+        onPancakeswapStateSelect={vi.fn()}
+        onPmmFairValueSelect={onPmmFairValueSelect}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /PMM fair value/i }));
+
+    expect(onPmmFairValueSelect).toHaveBeenCalledOnce();
   });
 
   it('opens the PancakeSwap state preset', () => {
@@ -60,6 +80,7 @@ describe('ScenarioPresets', () => {
         onPumpSwapPriceShockSelect={vi.fn()}
         onPhoenixStateSelect={vi.fn()}
         onPancakeswapStateSelect={onPancakeswapStateSelect}
+        onPmmFairValueSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /PancakeSwap state/i }));
