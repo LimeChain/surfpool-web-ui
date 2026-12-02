@@ -8,7 +8,6 @@ import { buildCpmmPriceShockScenario, cpmmVaultAmountsAfterShock, cpmmVaults } f
 import {
   buildPriceShockScenario,
   checkAmmConfig,
-  checkTickArray,
   clmmAmmConfig,
   liquidityAfterShock,
   planPriceShock,
@@ -623,7 +622,7 @@ async function fetchRaydiumAccounts(rpcUrl: string, accounts: string[]): Promise
   return found;
 }
 
-/** sqrt_price_x64 and tick_current move together, and a swap resumes from the array covering the new tick. */
+/** sqrt_price_x64, tick_current and liquidity move together; the tick arrays on the path give the new liquidity. */
 export async function createRaydiumClmmPriceShockScenario(
   studioUrl: string,
   rpcUrl: string,
@@ -645,7 +644,6 @@ export async function createRaydiumClmmPriceShockScenario(
   const plan = planPriceShock(normalizedPool, poolAccount, factor);
   const pathArrays = await Promise.all(plan.pathStartIndexes.map((start) => tickArrayAddress(normalizedPool, start)));
   const pathAccounts = await fetchRaydiumAccounts(rpcUrl, pathArrays);
-  checkTickArray(plan, pathArrays[pathArrays.length - 1], pathAccounts[pathAccounts.length - 1]);
 
   return postRaydiumScenario(studioUrl, buildPriceShockScenario(plan, liquidityAfterShock(plan, pathAccounts)));
 }
@@ -703,6 +701,9 @@ export async function createRaydiumClmmFeeTierScenario(
 ): Promise<RaydiumScenarioResult> {
   const normalizedPool = pool.trim();
   if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+  if (!/^\d+$/.test(feeBps.trim()) || Number(feeBps.trim()) >= 10000) {
+    throw new Error(`fee must be a whole number of basis points below 10000, not "${feeBps}"`);
+  }
 
   const template = await raydiumTemplate(studioUrl, 'raydium-clmm-amm-config');
   const [poolAccount] = await fetchRaydiumAccounts(rpcUrl, [normalizedPool]);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  checkTickArray,
   liquidityAfterShock,
   planPriceShock,
   RAYDIUM_CLMM_PROGRAM_ID,
@@ -46,12 +45,21 @@ describe('raydium price shock', () => {
   });
 
   it.each([
-    [0.5, '13043817825332783104', -6932],
-    [4, '36893488147419103232', 13863],
-  ])('moves price 1 by x%s onto the program sqrt price and tick', (factor, sqrt, tick) => {
+    [0.5, '13044025456844980224', -6932],
+    [4, '36893235907517251584', 13863],
+  ])('moves price 1 by x%s onto its tick and the middle of that tick', (factor, sqrt, tick) => {
     const plan = planPriceShock(POOL, poolAccount(), factor);
     expect(plan.newSqrtPriceX64.toString()).toBe(sqrt);
     expect(plan.newTickCurrent).toBe(tick);
+  });
+
+  it('refuses a move below one tick and a path longer than the cap', () => {
+    // A pool in the upper half of tick 0: a tiny raise stays on tick 0, whose middle is below the old price.
+    const upperHalf = poolAccount();
+    new DataView(upperHalf.data.buffer).setBigUint64(253, BigInt(Math.round(2 ** 64 * (1.0001 ** 0.4 - 1))), true);
+    expect(() => planPriceShock(POOL, upperHalf, 1.00001)).toThrow('less than one tick');
+    expect(planPriceShock(POOL, poolAccount(), 20).pathStartIndexes).toHaveLength(500);
+    expect(() => planPriceShock(POOL, poolAccount(), 1e6)).toThrow('crosses 2303 tick arrays, more than the 500');
   });
 
   it.each([
@@ -66,18 +74,6 @@ describe('raydium price shock', () => {
     for (const factor of [0, -1, 1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => validatePriceFactor(factor)).toThrow('price factor');
     }
-  });
-
-  it('names the missing array, its start index and the safe factor', () => {
-    const plan = planPriceShock(POOL, poolAccount(), 4);
-    expect(() => checkTickArray(plan, 'MissingTickArray', null)).toThrow(
-      "tick array MissingTickArray (start index 13860) does not exist, so a swap could not resume from tick 13863. The largest factor that stays on the pool's current tick array [0, 59] is 1.005917."
-    );
-    // Rounded toward the inside of the array, the suggestion lands on it.
-    expect(planPriceShock(POOL, poolAccount(), 1.005917).tickArrayStartIndex).toBe(0);
-    expect(() => checkTickArray(planPriceShock(POOL, poolAccount(), 0.5), 'MissingTickArray', null)).toThrow(
-      'already sits on the edge of its current tick array [0, 59]'
-    );
   });
 
   it('carries the liquidity of every initialized tick the move crosses', () => {

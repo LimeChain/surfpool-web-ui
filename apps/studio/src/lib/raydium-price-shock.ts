@@ -16,6 +16,7 @@ const AMM_CONFIG_LEN = 117;
 
 const TICK_ARRAY_SIZE = 60;
 const TICK_ARRAY_LEN = 10240;
+export const MAX_PATH_TICK_ARRAYS = 500;
 // TickArrayState: discriminator 8, pool_id 32, start_tick_index 4, then 60 ticks of 168 bytes
 // (tick 4, liquidity_net 16, liquidity_gross 16, fee and reward growths, padding).
 const TICKS_OFFSET = 44;
@@ -101,13 +102,27 @@ export function planPriceShock(pool: string, account: RaydiumClmmAccount, priceF
   if (tickSpacing === 0) throw new Error('pool declares a tick spacing of zero');
   const oldSqrtPriceX64 =
     (view.getBigUint64(SQRT_PRICE_X64_OFFSET + 8, true) << BigInt(64)) | view.getBigUint64(SQRT_PRICE_X64_OFFSET, true);
-  const newSqrtPriceX64 = shockedSqrtPriceX64(oldSqrtPriceX64, priceFactor);
-  const newTickCurrent = tickAtSqrtPriceX64(newSqrtPriceX64);
+  // The tick comes from an f64 log and can be one off right at a tick boundary, so the price is
+  // taken from the tick instead, at the middle of its range, where f64 error cannot cross a boundary.
+  const newTickCurrent = tickAtSqrtPriceX64(shockedSqrtPriceX64(oldSqrtPriceX64, priceFactor));
+  const newSqrtPriceX64 = BigInt(Math.round(Q64 * TICK_BASE ** ((newTickCurrent + 0.5) / 2)));
+  const movesAsAsked = priceFactor > 1 ? newSqrtPriceX64 > oldSqrtPriceX64 : newSqrtPriceX64 < oldSqrtPriceX64;
+  if (!movesAsAsked) {
+    throw new Error(
+      `price factor ${priceFactor} moves the price by less than one tick (0.01%), which this preset cannot place; use a larger move`
+    );
+  }
   const oldTickCurrent = view.getInt32(TICK_CURRENT_OFFSET, true);
 
   // Every array from the current one to the destination, in the direction of the move.
   const destinationStart = tickArrayStartIndex(newTickCurrent, tickSpacing);
   const step = newTickCurrent >= oldTickCurrent ? TICK_ARRAY_SIZE * tickSpacing : -TICK_ARRAY_SIZE * tickSpacing;
+  const pathLength = Math.abs(destinationStart - tickArrayStartIndex(oldTickCurrent, tickSpacing)) / Math.abs(step) + 1;
+  if (pathLength > MAX_PATH_TICK_ARRAYS) {
+    throw new Error(
+      `the move from tick ${oldTickCurrent} to tick ${newTickCurrent} crosses ${pathLength} tick arrays, more than the ${MAX_PATH_TICK_ARRAYS} this preset reads; use a factor closer to 1`
+    );
+  }
   const pathStartIndexes = [tickArrayStartIndex(oldTickCurrent, tickSpacing)];
   while (pathStartIndexes[pathStartIndexes.length - 1] !== destinationStart) {
     pathStartIndexes.push(pathStartIndexes[pathStartIndexes.length - 1] + step);
@@ -132,6 +147,7 @@ export function planPriceShock(pool: string, account: RaydiumClmmAccount, priceF
  * The active liquidity at the new tick. A real swap adds each crossed tick's liquidity_net when the
  * price rises and subtracts it when it falls; writing only the price would keep the old range's
  * liquidity. `pathAccounts` follows `plan.pathStartIndexes`; a missing array holds no initialized ticks.
+ * A missing destination array is fine: a swap starts from the next initialized array in its direction.
  */
 export function liquidityAfterShock(
   plan: RaydiumClmmPriceShockPlan,
@@ -163,29 +179,6 @@ export function liquidityAfterShock(
     );
   }
   return liquidity;
-}
-
-/** A swap resumes from the array covering the new tick, so a missing one is rejected here rather than at swap time. */
-export function checkTickArray(plan: RaydiumClmmPriceShockPlan, tickArray: string, account: RaydiumClmmAccount | null) {
-  if (!account) {
-    const currentStart = tickArrayStartIndex(plan.oldTickCurrent, plan.tickSpacing);
-    const currentEnd = currentStart + TICK_ARRAY_SIZE * plan.tickSpacing - 1;
-    const isRaise = plan.priceFactor > 1;
-    const edgeTick = isRaise ? currentEnd : currentStart;
-    const missing = `tick array ${tickArray} (start index ${plan.tickArrayStartIndex}) does not exist, so a swap could not resume from tick ${plan.newTickCurrent}.`;
-    if (edgeTick === plan.oldTickCurrent) {
-      throw new Error(
-        `${missing} The pool already sits on the edge of its current tick array [${currentStart}, ${currentEnd}].`
-      );
-    }
-    // Rounded toward the array's interior, so the suggestion itself lands inside it.
-    const exact = Math.pow(TICK_BASE, edgeTick - plan.oldTickCurrent) * 1e6;
-    const safeFactor = (isRaise ? Math.floor(exact) : Math.ceil(exact)) / 1e6;
-    throw new Error(
-      `${missing} The ${isRaise ? 'largest' : 'smallest'} factor that stays on the pool's current tick array [${currentStart}, ${currentEnd}] is ${safeFactor.toFixed(6)}.`
-    );
-  }
-  assertTickArrayAccount(tickArray, account);
 }
 
 function assertTickArrayAccount(tickArray: string, account: RaydiumClmmAccount) {

@@ -429,7 +429,7 @@ describe('Raydium scenarios', () => {
     ]);
     expect(postedOverride(3)).toMatchObject({
       templateId: 'raydium-clmm-pool-state',
-      values: { sqrt_price_x64: '6407334985383984128', tick_current: -21150, liquidity: '1000' },
+      values: { sqrt_price_x64: '6407478040978012160', tick_current: -21150, liquidity: '1000' },
       scenarioRelativeSlot: 1,
       account: { pubkey: pool },
     });
@@ -540,6 +540,16 @@ describe('Raydium scenarios', () => {
       `${pool} is owned by ${tokenProgram}, not the CLMM program`
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a fee that is not whole basis points below 10000', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    for (const fee of ['abc', '0.07', '20000']) {
+      await expect(createRaydiumClmmFeeTierScenario('http://studio', 'http://rpc', pool, fee)).rejects.toThrow(
+        'fee must be a whole number of basis points below 10000'
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('rejects an AmmConfig of the wrong size', async () => {
