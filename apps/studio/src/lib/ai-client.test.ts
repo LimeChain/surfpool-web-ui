@@ -481,9 +481,9 @@ describe('streamOpenAIResponse (Responses API)', () => {
     expect(requests[0].reasoning).toEqual({ effort: 'none' });
   });
 
-  it('keeps the model effort for GPT-6.1 Sol, which has no none level', async () => {
+  it('keeps the model effort for GPT-6.2 Sol, which has no none level', async () => {
     const { requests } = mockOpenAIRounds([OA_FINAL]);
-    await runOpenAITurn({ model: 'gpt-6.1-sol', thinkingEnabled: false });
+    await runOpenAITurn({ model: 'gpt-6.2-sol', thinkingEnabled: false });
     expect(requests[0].reasoning).toEqual({ effort: 'medium' });
   });
 

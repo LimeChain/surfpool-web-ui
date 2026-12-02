@@ -76,10 +76,10 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
         reasoningEffort: 'medium',
       },
       {
-        id: 'openai-gpt6.1-sol',
+        id: 'openai-gpt6.2-sol',
         provider: 'openai',
-        model: 'gpt-6.1-sol',
-        name: 'GPT-6.1 Sol',
+        model: 'gpt-6.2-sol',
+        name: 'GPT-6.2 Sol',
         description: 'Best',
         reasoningEffort: 'medium',
         alwaysThinks: true,
@@ -123,8 +123,14 @@ export const AI_PROVIDERS: AIProviderConfig[] = [
     icon: '/assets/gemini.svg',
     requiresKey: true,
     models: [
-      { id: 'gemini-flash', provider: 'gemini', model: 'gemini-3.8-flash', name: 'Flash', description: 'Cheapest' },
-      { id: 'gemini-pro', provider: 'gemini', model: 'gemini-3.1-pro-preview', name: 'Pro', description: 'Balanced' },
+      {
+        id: 'gemini-hydrogen',
+        provider: 'gemini',
+        model: 'gemini-4-hydrogen',
+        name: 'Hydrogen',
+        description: 'Cheapest',
+      },
+      { id: 'gemini-carbon', provider: 'gemini', model: 'gemini-4-carbon', name: 'Carbon', description: 'Best' },
     ],
   },
 ];
