@@ -607,7 +607,7 @@ async function fetchSurfnetAccounts(rpcUrl: string, accounts: string[]): Promise
   return found;
 }
 
-// A swap could not resume from a tick whose covering tick array does not exist, so that shock is refused.
+// sqrt_price_x64, tick_current and liquidity move together; the tick arrays on the path give the new liquidity.
 export async function createPancakeswapPriceShockScenario(
   studioUrl: string,
   rpcUrl: string,
@@ -639,6 +639,9 @@ export async function createPancakeswapClmmFeeTierScenario(
   const normalizedPool = pool.trim();
   if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
   const bps = feeBps.trim();
+  if (!/^\d+$/.test(bps) || Number(bps) >= 10000) {
+    throw new Error(`fee must be a whole number of basis points below 10000, not "${feeBps}"`);
+  }
 
   const [poolAccount] = await fetchSurfnetAccounts(rpcUrl, [normalizedPool]);
   if (!poolAccount) throw new Error(`PancakeSwap pool ${normalizedPool} was not found`);

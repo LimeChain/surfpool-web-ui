@@ -421,7 +421,7 @@ describe('PancakeSwap scenarios', () => {
     expect(fetchMock.mock.calls[4][0]).toBe('http://studio/v1/scenarios');
     expect(JSON.parse(fetchMock.mock.calls[4][1].body).overrides[0]).toMatchObject({
       templateId: 'pancakeswap-clmm-pool-state',
-      values: { sqrt_price_x64: '36893488147419103232', tick_current: 13863, liquidity: '1000' },
+      values: { sqrt_price_x64: '36893235907517251584', tick_current: 13863, liquidity: '1000' },
       scenarioRelativeSlot: 1,
       fetchBeforeUse: true,
       account: { pubkey: pool },
@@ -488,6 +488,16 @@ describe('PancakeSwap scenarios', () => {
         `${pool} is owned by ${otherProgram}`
       );
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a fee that is not whole basis points below 10000', async () => {
+      vi.stubGlobal('fetch', fetchMock);
+      for (const fee of ['abc', '0.07', '20000']) {
+        await expect(createPancakeswapClmmFeeTierScenario('http://studio', 'http://rpc', pool, fee)).rejects.toThrow(
+          'fee must be a whole number of basis points below 10000'
+        );
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('refuses an AmmConfig of the wrong size', async () => {

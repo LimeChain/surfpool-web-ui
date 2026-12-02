@@ -18,6 +18,7 @@ export const TICKS_OFFSET = 44;
 export const TICK_LEN = 168;
 
 const TICK_ARRAY_SIZE = 60;
+export const MAX_PATH_TICK_ARRAYS = 500;
 const MIN_TICK = -443636;
 const MAX_TICK = 443636;
 const MIN_SQRT_PRICE_X64 = BigInt('4295048016');
@@ -82,10 +83,25 @@ export async function planPancakeswapPriceShock(pool: string, account: PoolAccou
   if (newTickCurrent < MIN_TICK || newTickCurrent > MAX_TICK) {
     throw new Error(`shocked price lands on tick ${newTickCurrent}, outside [${MIN_TICK}, ${MAX_TICK}]`);
   }
+  // The tick comes from an f64 log and can be one off right at a tick boundary, so the price is
+  // taken from the tick instead, at the middle of its range, where f64 error cannot cross a boundary.
+  const newSqrtPriceX64 = BigInt(Math.round(Q64 * TICK_BASE ** ((newTickCurrent + 0.5) / 2)));
+  const movesAsAsked = priceFactor > 1 ? newSqrtPriceX64 > sqrtPriceX64 : newSqrtPriceX64 < sqrtPriceX64;
+  if (!movesAsAsked) {
+    throw new Error(
+      `price factor ${priceFactor} moves the price by less than one tick (0.01%), which this preset cannot place; use a larger move`
+    );
+  }
   const oldTickCurrent = view.getInt32(TICK_CURRENT_OFFSET, true);
   const startIndex = tickArrayStartIndex(newTickCurrent, tickSpacing);
   // Every array from the current one to the destination, in the direction of the move.
   const step = newTickCurrent >= oldTickCurrent ? TICK_ARRAY_SIZE * tickSpacing : -TICK_ARRAY_SIZE * tickSpacing;
+  const pathLength = Math.abs(startIndex - tickArrayStartIndex(oldTickCurrent, tickSpacing)) / Math.abs(step) + 1;
+  if (pathLength > MAX_PATH_TICK_ARRAYS) {
+    throw new Error(
+      `the move from tick ${oldTickCurrent} to tick ${newTickCurrent} crosses ${pathLength} tick arrays, more than the ${MAX_PATH_TICK_ARRAYS} this preset reads; use a factor closer to 1`
+    );
+  }
   const pathStarts = [tickArrayStartIndex(oldTickCurrent, tickSpacing)];
   while (pathStarts[pathStarts.length - 1] !== startIndex) pathStarts.push(pathStarts[pathStarts.length - 1] + step);
   const pathTickArrays = await Promise.all(
@@ -97,11 +113,10 @@ export async function planPancakeswapPriceShock(pool: string, account: PoolAccou
     priceFactor,
     tickSpacing,
     oldTickCurrent,
-    newSqrtPriceX64: BigInt(shocked),
+    newSqrtPriceX64,
     newTickCurrent,
     oldLiquidity:
       view.getBigUint64(LIQUIDITY_OFFSET, true) | (view.getBigUint64(LIQUIDITY_OFFSET + 8, true) << BigInt(64)),
-    tickArray: pathTickArrays[pathTickArrays.length - 1].address,
     tickArrayStartIndex: startIndex,
     pathTickArrays,
   };
@@ -124,6 +139,7 @@ type PancakeswapPriceShockPlan = Awaited<ReturnType<typeof planPancakeswapPriceS
  * The active liquidity at the new tick. A real swap adds each crossed tick's liquidity_net when the
  * price rises and subtracts it when it falls; writing only the price would keep the old range's
  * liquidity. `pathAccounts` follows `plan.pathTickArrays`; a missing array holds no initialized ticks.
+ * A missing destination array is fine: a swap starts from the next initialized array in its direction.
  */
 export function liquidityAfterShock(plan: PancakeswapPriceShockPlan, pathAccounts: (PoolAccount | null)[]): bigint {
   const [low, high] = [
@@ -158,25 +174,6 @@ export function buildPancakeswapPriceShockScenario(
   plan: PancakeswapPriceShockPlan,
   pathAccounts: (PoolAccount | null)[]
 ) {
-  const tickArray = pathAccounts[pathAccounts.length - 1];
-  if (!tickArray) {
-    const { oldTickCurrent, tickSpacing, priceFactor } = plan;
-    const start = tickArrayStartIndex(oldTickCurrent, tickSpacing);
-    const end = start + TICK_ARRAY_SIZE * tickSpacing - 1;
-    const [bound, adjective] = priceFactor > 1 ? [end, 'largest'] : [start, 'smallest'];
-    const missing = `tick array ${plan.tickArray} (start index ${plan.tickArrayStartIndex}) does not exist, so a swap could not resume from tick ${plan.newTickCurrent}.`;
-    if (bound === oldTickCurrent) {
-      throw new Error(`${missing} The pool already sits on the edge of its current tick array [${start}, ${end}].`);
-    }
-    // Rounded toward the array's interior, so the suggestion itself lands inside it.
-    const exact = TICK_BASE ** (bound - oldTickCurrent) * 1e6;
-    const safeFactor = ((priceFactor > 1 ? Math.floor(exact) : Math.ceil(exact)) / 1e6).toFixed(6);
-    throw new Error(
-      `${missing} The ${adjective} factor that stays on the pool's current tick array [${start}, ${end}] is ${safeFactor}.`
-    );
-  }
-  checkAccount(`tick array ${plan.tickArray}`, tickArray, TICK_ARRAY_LEN, 'TickArrayState');
-
   return pancakeswapScenario(
     'PancakeSwap CLMM Price Shock',
     `Move PancakeSwap CLMM pool ${plan.pool} to ${plan.priceFactor}x its price, onto tick ${plan.newTickCurrent} of the tick array starting at ${plan.tickArrayStartIndex}.`,

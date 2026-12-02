@@ -17,7 +17,6 @@ import {
 } from './pancakeswap-price-shock';
 
 const POOL = 'DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ';
-const SQRT_PRICE_ONE = BigInt(1) << BigInt(64);
 
 function poolAccount(tickCurrent: number, tickSpacing = 1) {
   const data = new Uint8Array(POOL_STATE_LEN);
@@ -52,12 +51,30 @@ describe('PancakeSwap CLMM price shock', () => {
   });
 
   it.each([
-    [0.5, -6932, -6960],
-    [4, 13863, 13860],
-  ])('moves a factor %d shock to tick %d in the array starting at %d', async (factor, tick, start) => {
-    const plan = await planPancakeswapPriceShock(POOL, poolAccount(0), factor);
-    expect(Number(plan.newSqrtPriceX64) / Number(SQRT_PRICE_ONE)).toBeCloseTo(Math.sqrt(factor), 9);
-    expect([plan.newTickCurrent, plan.tickArrayStartIndex]).toEqual([tick, start]);
+    [0.5, '13044025456844980224', -6932, -6960],
+    [4, '36893235907517251584', 13863, 13860],
+  ])(
+    'moves a factor %d shock to the middle (%s) of tick %d in the array starting at %d',
+    async (factor, sqrt, tick, start) => {
+      const plan = await planPancakeswapPriceShock(POOL, poolAccount(0), factor);
+      expect(plan.newSqrtPriceX64.toString()).toBe(sqrt);
+      expect([plan.newTickCurrent, plan.tickArrayStartIndex]).toEqual([tick, start]);
+    }
+  );
+
+  it('refuses a move below one tick and a path longer than the cap', async () => {
+    // A pool in the upper half of tick 0: a tiny raise stays on tick 0, whose middle is below the old price.
+    const upperHalf = poolAccount(0);
+    new DataView(upperHalf.data.buffer).setBigUint64(
+      SQRT_PRICE_X64_OFFSET,
+      BigInt(Math.round(2 ** 64 * (1.0001 ** 0.4 - 1))),
+      true
+    );
+    await expect(planPancakeswapPriceShock(POOL, upperHalf, 1.00001)).rejects.toThrow('less than one tick');
+    expect((await planPancakeswapPriceShock(POOL, poolAccount(0), 20)).pathTickArrays).toHaveLength(500);
+    await expect(planPancakeswapPriceShock(POOL, poolAccount(0), 1e6)).rejects.toThrow(
+      'crosses 2303 tick arrays, more than the 500'
+    );
   });
 
   it('matches the program tick array start index', () => {
@@ -72,18 +89,15 @@ describe('PancakeSwap CLMM price shock', () => {
     }
   });
 
-  it('refuses a missing tick array and names the safe factor', async () => {
+  it('moves onto a missing tick array and keeps the liquidity when no tick is crossed', async () => {
     const plan = await planPancakeswapPriceShock(POOL, poolAccount(0), 4);
-    expect(() => buildPancakeswapPriceShockScenario(plan, [null])).toThrow(
-      `tick array ${plan.tickArray} (start index 13860) does not exist, so a swap could not resume from tick 13863. ` +
-        "The largest factor that stays on the pool's current tick array [0, 59] is 1.005917."
+    const scenario = buildPancakeswapPriceShockScenario(
+      plan,
+      plan.pathTickArrays.map(() => null)
     );
-    // Rounded toward the inside of the array, the suggestion lands on it.
-    expect((await planPancakeswapPriceShock(POOL, poolAccount(0), 1.005917)).tickArrayStartIndex).toBe(0);
-    const halved = await planPancakeswapPriceShock(POOL, poolAccount(0), 0.5);
-    expect(() => buildPancakeswapPriceShockScenario(halved, [null])).toThrow(
-      'already sits on the edge of its current tick array [0, 59]'
-    );
+    expect(scenario.overrides[0]).toMatchObject({
+      values: { sqrt_price_x64: '36893235907517251584', tick_current: 13863, liquidity: '1000' },
+    });
   });
 
   it('carries the liquidity of every initialized tick the move crosses', async () => {
