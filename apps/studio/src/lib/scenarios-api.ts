@@ -956,7 +956,7 @@ export async function createPancakeswapClmmFeeTierScenario(
 
   const scenario = pancakeswapScenario(
     `PancakeSwap CLMM Fee Tier ${bps} bps (${normalizedPool.slice(0, 6)}…)`,
-    `Change the trade fee of the fee tier PancakeSwap CLMM pool ${normalizedPool} points to. Every pool on that tier is affected.`,
+    "Change the trade fee of a PancakeSwap CLMM pool's fee tier. Every pool on that tier is affected.",
     {
       templateId: PANCAKESWAP_CONFIG_TEMPLATE_ID,
       values: { trade_fee_rate: Number(bps) * 100 },
