@@ -141,6 +141,7 @@ const ENABLED_PROTOCOLS = [
   // Whirlpool: the Kamino liquidation-arbitrage scenario overrides its pools
   'Whirlpool',
   'Phoenix Eternal',
+  'Meteora',
   'PancakeSwap',
 ];
 
