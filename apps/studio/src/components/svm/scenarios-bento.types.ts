@@ -149,4 +149,10 @@ export const exampleScenarios: ExampleScenario[] = [
     icon: '🛑',
     protocols: ['meteora'],
   },
+  {
+    label: 'ONyc NAV Drop',
+    prompt: "Drop the price of OnRe's ONyc by 10% on its main offer.",
+    icon: '🛡️',
+    protocols: ['onre'],
+  },
 ];
