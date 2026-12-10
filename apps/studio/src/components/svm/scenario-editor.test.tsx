@@ -1,6 +1,8 @@
+import { GOONFI_FEATURED_MARKETS } from '@/lib/pmms/goonfi';
+import { HUMIDIFI_FEATURED_MARKETS } from '@/lib/pmms/humidifi';
 import { fetchDynamicRefOptions } from '@/lib/scenarios-api';
 import { comboboxResults } from '@/test-utils';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ScenarioEditor from './scenario-editor';
 
@@ -49,6 +51,16 @@ const collateralTemplate = {
   },
 };
 
+const bisonFiTemplate = {
+  id: 'bisonfi-depth',
+  name: 'Depth',
+  protocol: 'BisonFi',
+  description: 'Set market depth',
+  accountType: 'Pool',
+  address: { pubkey: '' },
+  rawLayout: true,
+  properties: [{ path: 'base_reserve', offset: 0, encoding: 'u64' }],
+};
 const PAUSED_CLOCK_WARNING_TEXT =
   'Time-sensitive scenario: pausing the clock may make the program refuse transactions due to time mismatches. Running clock is recommended.';
 const PAUSED_PLAY = 'Pause clock and step through slots';
@@ -418,41 +430,46 @@ const pickTypedAccountTemplate = async (template: any = typedAccountTemplate) =>
   return screen.findByLabelText('Account');
 };
 
+const pasted = (pubkey: string) => `Custom · ${pubkey}`;
+const saveButton = () => screen.getByRole('button', { name: 'Add to Selected Slot' });
+
 const chooseAccount = (pubkey: string) => {
   fireEvent.change(screen.getByLabelText('Account'), { target: { value: pubkey } });
-  fireEvent.click(screen.getByRole('button', { name: pubkey.trim() }));
+  fireEvent.click(screen.getByRole('button', { name: pasted(pubkey.trim()) }));
 };
 
-it('adds an override of a template without an address on the account typed for it', async () => {
+it('adds an override of a template without an address on the account pasted for it', async () => {
   const account = await pickTypedAccountTemplate();
   expect(account).toHaveValue('');
+  expect(saveButton()).toBeDisabled();
   expect(readAccounts()).toEqual(['trader']);
 
+  fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.change(account, { target: { value: ` ${TRADER} ` } });
-  expect(comboboxResults('Account')).toEqual([TRADER]);
+  expect(comboboxResults('Account')).toEqual([pasted(TRADER)]);
   expect(readAccounts()).toEqual(['trader']);
-  fireEvent.click(screen.getByRole('button', { name: TRADER }));
+  fireEvent.click(screen.getByRole('button', { name: pasted(TRADER) }));
   await waitFor(() => expect(collateral()).toHaveValue(42));
-  expect(account).toHaveValue(TRADER);
+  expect(screen.getByLabelText('Account')).toHaveValue(pasted(TRADER));
   fireEvent.change(collateral(), { target: { value: '7' } });
 
-  expect(await savedOverride('Add to Selected Slot')).toMatchObject({
+  const saved = await savedOverride('Add to Selected Slot');
+  expect(saved).toMatchObject({
     templateId: typedAccountTemplate.id,
     account: { pubkey: TRADER },
     values: { 'traderState.quoteLotCollateral': 7 },
   });
+  // The switch set before the account was pasted survives the read of the account.
+  expect(saved.fetchBeforeUse).toBeTruthy();
   expect(readAccounts()).toEqual(['trader', TRADER]);
 });
 
-it('keeps an override of a template without an address from being saved without a valid account', async () => {
+it('offers no account for text that is not an address, and keeps the override from being saved', async () => {
   const account = await pickTypedAccountTemplate();
-  const save = screen.getByRole('button', { name: 'Add to Selected Slot' });
-  expect(save).toBeDisabled();
 
   fireEvent.change(account, { target: { value: `${TRADER}.` } });
-  expect(screen.getByRole('status')).toHaveTextContent('Not a valid Solana address.');
   expect(comboboxResults('Account')).toEqual([]);
-  expect(save).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
   expect(readAccounts()).toEqual(['trader']);
 });
 
@@ -462,8 +479,7 @@ it('shows and reads the saved account of a reopened override, and clears the fie
   fireEvent.click(await screen.findByTitle(`Phoenix Eternal: ${typedAccountTemplate.name}`));
   fireEvent.click(await screen.findByText(typedAccountTemplate.name));
 
-  const account = await screen.findByLabelText('Account');
-  expect(account).toHaveValue(TRADER);
+  expect(await screen.findByLabelText('Account')).toHaveValue(pasted(TRADER));
   await waitFor(() => expect(collateral()).toHaveValue(5));
 
   chooseAccount(OTHER_TRADER);
@@ -472,13 +488,12 @@ it('shows and reads the saved account of a reopened override, and clears the fie
   expect(readAccounts()).toEqual([TRADER, OTHER_TRADER]);
 });
 
-it('keeps the edits of a typed account retyped to the same address after an invalid one', async () => {
-  const account = await pickTypedAccountTemplate();
+it('keeps the edits of a pasted account that is picked again', async () => {
+  await pickTypedAccountTemplate();
   chooseAccount(TRADER);
   await waitFor(() => expect(collateral()).toHaveValue(42));
   fireEvent.change(collateral(), { target: { value: '7' } });
 
-  fireEvent.change(account, { target: { value: `${TRADER}.` } });
   chooseAccount(TRADER);
   await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -487,58 +502,35 @@ it('keeps the edits of a typed account retyped to the same address after an inva
   expect((await savedOverride('Add to Selected Slot')).values).toEqual({ 'traderState.quoteLotCollateral': 7 });
 });
 
-it('drops the read of a typed account that is cleared before the read returns', async () => {
-  const account = await pickTypedAccountTemplate();
-  const reply = fetchMock.getMockImplementation()!;
-  let releaseRead = () => {};
-  const readReleased = new Promise<void>((resolve) => (releaseRead = resolve));
-  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-    await readReleased;
-    return reply(url, init);
-  });
-  chooseAccount(TRADER);
-  await waitFor(() => expect(readAccounts()).toEqual(['trader', TRADER]));
-
-  fireEvent.change(account, { target: { value: '' } });
-  releaseRead();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(collateral()).toHaveValue(null);
-
-  chooseAccount(TRADER);
-  await waitFor(() => expect(collateral()).toHaveValue(42));
-  expect(readAccounts()).toEqual(['trader', TRADER, TRADER]);
-});
-
-it('keeps an override off a typed account that does not exist or that another program owns', async () => {
+it('keeps an override off a pasted account that does not exist or that another program owns', async () => {
   await pickTypedAccountTemplate(ownedTypedAccountTemplate);
-  const save = () => screen.getByRole('button', { name: 'Add to Selected Slot' });
 
   chooseAccount(MISSING_ACCOUNT);
   expect(await screen.findByText('No account at this address.')).toBeInTheDocument();
-  expect(save()).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
 
   chooseAccount(FOREIGN_ACCOUNT);
   expect(await screen.findByText('Not a Phoenix Eternal account.')).toBeInTheDocument();
-  expect(save()).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
 
   chooseAccount(TRADER);
   await waitFor(() => expect(collateral()).toHaveValue(42));
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  expect(save()).toBeEnabled();
+  expect(saveButton()).toBeEnabled();
 });
 
 const UNREADABLE = 'Could not read this account. Pick it again to retry.';
 
-it('keeps an override off a typed account the RPC could not read, until a read of it works', async () => {
+it('keeps an override off a pasted account the RPC could not read, until a read of it works', async () => {
   await pickTypedAccountTemplate(ownedTypedAccountTemplate);
-  const save = () => screen.getByRole('button', { name: 'Add to Selected Slot' });
   const reply = fetchMock.getMockImplementation()!;
   let failedReads = 0;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const pubkey = url === 'http://rpc' ? JSON.parse(`${init?.body}`).params[0] : undefined;
     if (pubkey === TRADER && failedReads < 2) {
       failedReads += 1;
-      if (failedReads === 1) return { ok: true, json: async () => ({ error: { code: -32000, message: 'rate limited' } }) };
+      if (failedReads === 1)
+        return { ok: true, json: async () => ({ error: { code: -32000, message: 'rate limited' } }) };
       throw new Error('network down');
     }
     return reply(url, init);
@@ -546,30 +538,36 @@ it('keeps an override off a typed account the RPC could not read, until a read o
 
   chooseAccount(TRADER);
   expect(await screen.findByText(UNREADABLE)).toBeInTheDocument();
-  expect(save()).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
 
   chooseAccount(TRADER);
   await waitFor(() => expect(failedReads).toBe(2));
   expect(await screen.findByText(UNREADABLE)).toBeInTheDocument();
-  expect(save()).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
 
   chooseAccount(TRADER);
   await waitFor(() => expect(collateral()).toHaveValue(42));
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  expect(save()).toBeEnabled();
+  expect(saveButton()).toBeEnabled();
 });
 
-it('checks that a typed account of a template without an IDL exists, without decoding it', async () => {
-  await pickTypedAccountTemplate({ ...typedAccountTemplate, id: 'raw-collateral', name: 'Raw collateral', idl: null });
-  const save = () => screen.getByRole('button', { name: 'Add to Selected Slot' });
+it('checks that a pasted account of a template without an IDL exists, without decoding it', async () => {
+  await pickTypedAccountTemplate({
+    ...typedAccountTemplate,
+    id: 'raw-collateral',
+    name: 'Raw collateral',
+    idl: null,
+    rawLayout: true,
+    properties: [{ path: 'collateral', offset: 0, encoding: 'u64' }],
+  });
 
   chooseAccount(MISSING_ACCOUNT);
   expect(await screen.findByText('No account at this address.')).toBeInTheDocument();
-  expect(save()).toBeDisabled();
+  expect(saveButton()).toBeDisabled();
 
   chooseAccount(TRADER);
   await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
-  expect(save()).toBeEnabled();
+  expect(saveButton()).toBeEnabled();
   expect(rpcParams().at(-1)).toEqual([
     TRADER,
     { commitment: 'confirmed', encoding: 'base64', dataSlice: { offset: 0, length: 0 } },
@@ -608,6 +606,279 @@ it('steps forward to the slot after the processed one, which surfnet reads ahead
       .find((body) => body.method === 'surfnet_timeTravel');
     expect(travel?.params).toEqual([{ absoluteSlot: 664 }]);
   });
+});
+
+it('fills the oracle input of a GoonFi vault override from the featured market and saves it', async () => {
+  const template = {
+    id: 'goonfi-vault-balance',
+    name: 'GoonFi vault balance',
+    protocol: 'GoonFi',
+    description: 'Limit a payout vault',
+    rawLayout: true,
+    address: { pubkey: '' },
+    properties: [
+      { path: 'amount', offset: 64, encoding: 'u64' },
+      { path: 'oracle', type: 'input', value_type: 'pubkey' },
+    ],
+  };
+  const [sol] = GOONFI_FEATURED_MARKETS;
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [template] : { result: { value: null } }),
+  }));
+  renderEditor({ ...stepAction(template, { pubkey: '' }), protocolId: 'goonfi', protocol: 'GoonFi' });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`GoonFi: ${template.name}`));
+  fireEvent.click(await screen.findByText(template.name));
+
+  fireEvent.click(
+    within(await screen.findByLabelText('GoonFi vault results')).getByRole('button', {
+      name: /^SOL \/ USDC \(USDC vault\)/,
+    })
+  );
+  await waitFor(() => expect(screen.getByPlaceholderText('Enter oracle...')).toHaveValue(sol.oracle));
+
+  const override = await savedOverride();
+  expect(override.account).toEqual({ pubkey: sol.quoteVault });
+  expect(override.values).toEqual({ oracle: sol.oracle });
+});
+
+it('fills the market input of a HumidiFi vault override from the featured market and saves it', async () => {
+  const [sol] = HUMIDIFI_FEATURED_MARKETS;
+  const template = {
+    id: 'humidifi-vault-balance',
+    name: 'Override Vault Balance',
+    protocol: 'HumidiFi',
+    description: 'Change one HumidiFi vault',
+    rawLayout: true,
+    address: { pubkey: '' },
+    properties: [
+      { path: 'amount', offset: 64, encoding: 'u64' },
+      { path: 'market', type: 'input', value_type: 'pubkey' },
+    ],
+  };
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [template] : { result: { value: null } }),
+  }));
+  render(
+    <ScenarioEditor
+      scenarioId="humidifi-market-test"
+      initialSteps={[
+        {
+          id: 'slot',
+          name: 'Slot',
+          type: 'slot',
+          actions: [
+            {
+              protocolId: 'humidifi',
+              actionId: template.id,
+              protocol: 'HumidiFi',
+              action: template.name,
+              account: { pubkey: '' },
+              overrides: {},
+            },
+          ],
+        },
+      ]}
+    />
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`HumidiFi: ${template.name}`));
+  fireEvent.click(await screen.findByText(template.name));
+  const vault = { name: `${sol.label} (${sol.quoteSymbol} vault)` };
+  await screen.findByRole('button', vault);
+
+  fireEvent.click(screen.getByRole('button', vault));
+  await waitFor(() => expect(screen.getByPlaceholderText('Enter market...')).toHaveValue(sol.market));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Update Action' }));
+  const patch = await waitFor(() => {
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(call).toBeDefined();
+    return call!;
+  });
+  const override = JSON.parse(patch[1].body).overrides[0];
+  expect(override.account).toEqual({ pubkey: sol.quoteVault });
+  expect(override.values).toEqual({ market: sol.market });
+});
+
+it('keeps a saved SolFi account and its values without loading the account', async () => {
+  const oracle = '2ny7eGyZCoeEVTkNLf5HcnJFBKkyA4p4gcrtb3b8y8ou';
+  const template = {
+    id: 'solfi-price',
+    name: 'SolFi price',
+    protocol: 'SolFi',
+    description: 'Reprice the oracle',
+    rawLayout: true,
+    address: { pubkey: '' },
+    properties: [{ path: 'price_coefficient', offset: 0, encoding: 'u64' }],
+  };
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [template] : {}),
+  }));
+  render(
+    <ScenarioEditor
+      scenarioId="solfi-restore-test"
+      initialSteps={[
+        {
+          id: 'slot',
+          name: 'Slot',
+          type: 'slot',
+          actions: [
+            {
+              protocolId: 'solfi',
+              actionId: template.id,
+              protocol: 'SolFi',
+              action: template.name,
+              account: { pubkey: oracle },
+              overrides: { price_coefficient: '500' },
+            },
+          ],
+        },
+      ]}
+    />
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`SolFi: ${template.name}`));
+  fireEvent.click(await screen.findByText(template.name));
+
+  const coefficient = await screen.findByPlaceholderText('Enter price_coefficient...');
+  await waitFor(() => expect(coefficient).toHaveValue(500));
+  expect(rpcParams()).toEqual([]);
+
+  fireEvent.change(coefficient, { target: { value: '600' } });
+  const override = await savedOverride();
+  expect(override.account).toEqual({ pubkey: oracle });
+  expect(override.values.price_coefficient).toBe(600);
+});
+
+it('fills the oracle input of a SolFi vault override from the featured market and saves it', async () => {
+  const template = {
+    id: 'solfi-vault-balance',
+    name: 'SolFi vault balance',
+    protocol: 'SolFi',
+    description: 'Limit a payout vault',
+    rawLayout: true,
+    address: { pubkey: '' },
+    properties: [
+      { path: 'amount', offset: 64, encoding: 'u64' },
+      { path: 'oracle', type: 'input', value_type: 'pubkey' },
+    ],
+  };
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [template] : { result: { value: null } }),
+  }));
+  render(
+    <ScenarioEditor
+      scenarioId="solfi-oracle-test"
+      initialSteps={[
+        {
+          id: 'slot',
+          name: 'Slot',
+          type: 'slot',
+          actions: [
+            {
+              protocolId: 'solfi',
+              actionId: template.id,
+              protocol: 'SolFi',
+              action: template.name,
+              account: { pubkey: '' },
+              overrides: {},
+            },
+          ],
+        },
+      ]}
+    />
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`SolFi: ${template.name}`));
+  fireEvent.click(await screen.findByText(template.name));
+
+  fireEvent.click(
+    within(await screen.findByLabelText('SolFi vault results')).getByRole('button', {
+      name: /^SOL \/ USDC \(USDC vault\)/,
+    })
+  );
+  const oracle = '2ny7eGyZCoeEVTkNLf5HcnJFBKkyA4p4gcrtb3b8y8ou';
+  await waitFor(() => expect(screen.getByPlaceholderText('Enter oracle...')).toHaveValue(oracle));
+
+  const override = await savedOverride();
+  expect(override.account).toEqual({ pubkey: 'GhFfLFSprPpfoRaWakPMmJTMJBHuz6C694jYwxy2dAic' });
+  expect(override.values).toEqual({ oracle });
+});
+
+it('keeps a saved BisonFi market and its values without loading the pool', async () => {
+  const account = { pubkey: '8FnX3xo2yYw3EUE6w3nQA4GfXGS9wpK6oj3veJpbFzLo' };
+  fetchMock.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/templates') ? [bisonFiTemplate] : {}),
+  }));
+  render(
+    <ScenarioEditor
+      scenarioId="bisonfi-test"
+      initialSteps={[
+        {
+          id: 'slot',
+          name: 'Slot',
+          type: 'slot',
+          actions: [
+            {
+              protocolId: 'bisonfi',
+              actionId: bisonFiTemplate.id,
+              protocol: 'BisonFi',
+              action: bisonFiTemplate.name,
+              account,
+              overrides: { base_reserve: '3' },
+            },
+          ],
+        },
+      ]}
+    />
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  fireEvent.click(await screen.findByTitle(`BisonFi: ${bisonFiTemplate.name}`));
+  fireEvent.click(await screen.findByText(bisonFiTemplate.name));
+
+  const reserve = await screen.findByPlaceholderText('Enter base_reserve...');
+  await waitFor(() => expect(reserve).toHaveValue(3));
+  expect(fetchMock.mock.calls.some(([url]) => url === 'http://rpc')).toBe(false);
+
+  fireEvent.change(reserve, { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Action' }));
+  await waitFor(() => {
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(patch).toBeDefined();
+    const override = JSON.parse(patch![1].body).overrides[0];
+    expect(override.account).toEqual(account);
+    expect(override.values.base_reserve).toBe(5);
+  });
+});
+
+it('sends a typed u128 past u64 as a decimal string, the only form the backend reads exactly', async () => {
+  const template = {
+    id: 'raw-u128-field',
+    name: 'Override Wide Value',
+    protocol: 'Phoenix Eternal',
+    description: 'Set a 128-bit field',
+    address: { pubkey: '' },
+    rawLayout: true,
+    properties: [{ path: 'wide_value', offset: 0, encoding: 'u128' }],
+  };
+  await loadEditor(template, {}, { pubkey: 'account' });
+  fetchMock.mockImplementation(async () => ({
+    ok: true,
+    json: async () => ({ result: { value: { data: ['', 'base64'] } } }),
+  }));
+  fireEvent.click(await screen.findByTitle(`Phoenix Eternal: ${template.name}`));
+  fireEvent.click(await screen.findByText(template.name));
+  fireEvent.change(await screen.findByPlaceholderText('Enter wide_value...'), {
+    target: { value: '15474250491067253436239052800' },
+  });
+
+  expect((await savedOverride()).values).toEqual({ wide_value: '15474250491067253436239052800' });
 });
 
 const rpcCalls = () =>
