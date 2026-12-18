@@ -84,9 +84,17 @@ export function snapshotDownloadContents(rawResponse: string): string | null {
   return stringify(value, null, 2) ?? '';
 }
 
-export function toScenarioNumber(input: string): number | LosslessNumber {
+export function toScenarioNumber(input: string): number | LosslessNumber | string {
   if (input.trim() === '' || Number.isNaN(Number(input))) return Number(input);
-  return isSafeNumber(input) ? Number(input) : new LosslessNumber(input);
+  if (isSafeNumber(input)) return Number(input);
+  // Surfnet reads JSON numbers as 64-bit at most and asks for wider integers (an i128) as decimal strings.
+  if (
+    /^-?\d+$/.test(input) &&
+    (BigInt(input) > BigInt('18446744073709551615') || BigInt(input) < BigInt('-9223372036854775808'))
+  ) {
+    return input;
+  }
+  return new LosslessNumber(input);
 }
 
 /**
