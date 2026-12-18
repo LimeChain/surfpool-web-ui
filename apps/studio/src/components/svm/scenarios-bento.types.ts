@@ -176,4 +176,10 @@ export const exampleScenarios: ExampleScenario[] = [
     icon: '⛔',
     protocols: ['pancakeswap'],
   },
+  {
+    label: 'Jupiter Perps Crash',
+    prompt: 'SOL crashes 20% on Jupiter Perps',
+    icon: '📉',
+    protocols: ['jupiter-perps'],
+  },
 ];

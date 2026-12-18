@@ -21,10 +21,15 @@ export const PROTOCOLS: Protocol[] = [
   { id: 'humidifi', name: 'HumidiFi', icon: '/assets/humidifi.svg' },
   { id: 'goonfi', name: 'GoonFi', icon: '/assets/goonfi.svg' },
   { id: 'pancakeswap', name: 'PancakeSwap', icon: '/assets/pancakeswap.svg' },
+  { id: 'jupiter-perps', name: 'Jupiter Perps', icon: '/assets/jupiter.svg' },
 ];
 
 // Shared protocol icon mappings (derived from PROTOCOLS for backwards compatibility)
-export const PROTOCOL_ICONS: Record<string, string> = Object.fromEntries(PROTOCOLS.map((p) => [p.id, p.icon]));
+export const PROTOCOL_ICONS: Record<string, string> = {
+  ...Object.fromEntries(PROTOCOLS.map((p) => [p.id, p.icon])),
+  // Doves only prices Jupiter Perps: its overrides show that icon without a second AI protocol chip.
+  'jupiter-perps-doves': '/assets/jupiter.svg',
+};
 
 export function getProtocolIcon(protocolId: string, fallback = '/assets/surfpool.svg'): string {
   return PROTOCOL_ICONS[protocolId] || fallback;
