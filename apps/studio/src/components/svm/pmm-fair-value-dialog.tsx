@@ -27,6 +27,7 @@ import {
   ListboxOption,
 } from '@surfpool/ui';
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import FetchBeforeUseSwitch from './fetch-before-use-switch';
 import { typedAccountOption } from './token-selector-options';
 
 interface PmmFairValueDialogProps {
@@ -69,6 +70,7 @@ export default function PmmFairValueDialog({ open, studioUrl, rpcUrl, onClose, o
   const [isCreating, setIsCreating] = useState(false);
   const [templates, setTemplates] = useState<ServedTemplate[] | null>(null);
   const [customMarket, setCustomMarket] = useState<PmmMarketOption | null>(null);
+  const [fetchChoice, setFetchChoice] = useState<boolean | null>(null);
 
   // REFS
   const marketRequestRef = useRef(0);
@@ -85,6 +87,7 @@ export default function PmmFairValueDialog({ open, studioUrl, rpcUrl, onClose, o
   const pickerOptions = loadedCustomMarket ? [...(marketOptions ?? []), loadedCustomMarket] : (marketOptions ?? []);
   const canCreate = !!selectedMarket && isValidPmmPrice(price) && !isCreating;
   const priceLabel = marketPairLabel(selectedMarket);
+  const fetchBeforeUse = fetchChoice ?? !adapter?.readsMarketWhenBuilt;
   const servedError = templates !== null && !adapter ? 'This surfnet serves no PMM fair value templates' : null;
   const visibleError = error ?? servedError;
 
@@ -99,6 +102,7 @@ export default function PmmFairValueDialog({ open, studioUrl, rpcUrl, onClose, o
     setProtocol(selectedProtocol);
     setMarket('');
     setCustomMarket(null);
+    setFetchChoice(null);
     setError(null);
   };
 
@@ -138,7 +142,10 @@ export default function PmmFairValueDialog({ open, studioUrl, rpcUrl, onClose, o
     setError(null);
 
     try {
-      const scenario = buildPmmFairValueScenario(adapter, selectedMarket, price);
+      const market = adapter.readsMarketWhenBuilt
+        ? await adapter.readMarket(rpcUrl, selectedMarket.value, marketOptions ?? [])
+        : selectedMarket;
+      const scenario = buildPmmFairValueScenario(adapter, market, price, fetchBeforeUse);
       const result = await createTemplateScenario(studioUrl, scenario);
       onCreated(result.id);
     } catch (requestError) {
@@ -222,8 +229,10 @@ export default function PmmFairValueDialog({ open, studioUrl, rpcUrl, onClose, o
             />
             <p className="mt-1.5 text-xs text-zinc-500">
               Positive decimal. The raw fields are derived from the selected market.
+              {!!adapter?.note && ` ${adapter.note}`}
             </p>
           </div>
+          <FetchBeforeUseSwitch checked={fetchBeforeUse} onChange={setFetchChoice} disabled={isCreating} />
           {!!visibleError && <p className="text-sm text-red-400">{visibleError}</p>}
         </div>
         <DialogActions>

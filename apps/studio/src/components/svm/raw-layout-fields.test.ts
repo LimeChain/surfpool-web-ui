@@ -29,4 +29,14 @@ describe('getFieldsFromRawLayout', () => {
       })
     ).toEqual([{ name: 'levels', type: 'i32' }]);
   });
+
+  it('keeps the record count of an indexed field', () => {
+    const index = { count: 96, stride: 32 };
+    expect(
+      getFieldsFromRawLayout({
+        rawLayout: true,
+        properties: [{ path: 'prices.0.price', encoding: { u64_xor: { mask: 1 } }, index }],
+      })
+    ).toEqual([{ name: 'prices.0.price', type: 'u64_xor', index }]);
+  });
 });

@@ -46,6 +46,7 @@ describe('getProtocolIcon', () => {
     expect(getProtocolIcon('phoenix-eternal')).toBe('/assets/phoenix.svg');
     expect(getProtocolIcon('goonfi')).toBe('/assets/goonfi.svg');
     expect(getProtocolIcon('humidifi')).toBe('/assets/humidifi.svg');
+    expect(getProtocolIcon('scorch')).toBe('/assets/scorch.svg');
   });
 
   it('returns default fallback for unknown protocol', () => {

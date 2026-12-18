@@ -2,6 +2,7 @@ import type { TokenSelectorOption } from '@/components/svm/token-selector-option
 import { BISONFI_FEATURED } from './pmms/bisonfi';
 import { GOONFI_FEATURED } from './pmms/goonfi';
 import { HUMIDIFI_FEATURED } from './pmms/humidifi';
+import { SCORCH_FEATURED } from './pmms/scorch';
 import { SOLFI_FEATURED } from './pmms/solfi';
 
 export type FeaturedAccountOption = TokenSelectorOption & {
@@ -28,6 +29,7 @@ const FEATURED_PROTOCOLS: readonly FeaturedProtocol[] = [
   HUMIDIFI_FEATURED,
   SOLFI_FEATURED,
   BISONFI_FEATURED,
+  SCORCH_FEATURED,
 ];
 
 const FEATURED_ACCOUNTS = new Map<string, FeaturedAccounts>(

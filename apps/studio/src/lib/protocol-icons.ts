@@ -17,6 +17,7 @@ export const PROTOCOLS: Protocol[] = [
   { id: 'pumpswap', name: 'PumpSwap', icon: '/assets/pumpswap.svg' },
   { id: 'solfi', name: 'SolFi', icon: '/assets/solfi-badged.png' },
   { id: 'bisonfi', name: 'BisonFi', icon: '/assets/bisonfi.svg' },
+  { id: 'scorch', name: 'Scorch', icon: '/assets/scorch.svg' },
   { id: 'phoenix-eternal', name: 'Phoenix Eternal', icon: '/assets/phoenix.svg' },
   { id: 'humidifi', name: 'HumidiFi', icon: '/assets/humidifi.svg' },
   { id: 'goonfi', name: 'GoonFi', icon: '/assets/goonfi.svg' },
