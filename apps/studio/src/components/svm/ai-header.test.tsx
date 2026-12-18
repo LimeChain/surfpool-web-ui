@@ -1,7 +1,7 @@
+import { getApiKey, streamAIResponse } from '@/lib/ai-client';
 import { renderWithConfig } from '@/test-utils';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getApiKey, streamAIResponse } from '@/lib/ai-client';
 import AIHeader from './ai-header';
 
 // Polyfill ResizeObserver for headless UI
@@ -94,7 +94,12 @@ describe('AIHeader', () => {
     expect(screen.getByText('Pump Graduation')).toBeInTheDocument();
     expect(screen.getByText('PumpSwap Pool')).toBeInTheDocument();
     expect(screen.getByText('PumpSwap Price Shock')).toBeInTheDocument();
+    expect(screen.getByText('SolFi Risk-Off')).toBeInTheDocument();
+    expect(screen.getByText('Cross-Pair Arbitrage')).toBeInTheDocument();
     expect(screen.getByText('Phoenix Price Shock')).toBeInTheDocument();
+    expect(screen.getByText('Chainlink Price Crash')).toBeInTheDocument();
+    expect(screen.getByText('HumidiFi Price Shock')).toBeInTheDocument();
+    expect(screen.getByText('PMM Arbitrage')).toBeInTheDocument();
     expect(screen.getByText('Save Liquidation')).toBeInTheDocument();
   });
 
@@ -133,6 +138,34 @@ describe('AIHeader', () => {
     expect(prompt).toContain('do not build or execute a swap');
   });
 
+  it('loads the deployed-program-verified SolFi PMM risk-off scenario', () => {
+    renderWithConfig(<AIHeader />);
+
+    fireEvent.click(screen.getByText('SolFi Risk-Off'));
+
+    const prompt = (screen.getByPlaceholderText('Describe a scenario to simulate...') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('SOL crashes to $50');
+    expect(prompt).toContain(
+      'the PMM becomes cautious about accumulating more SOL without completely leaving the market'
+    );
+    expect(prompt).toContain('buy SOL at a 1% discount');
+    expect(prompt).toContain('spend no more than 25 USDC');
+    expect(prompt).toContain('continue selling SOL at its normal 0.1% spread');
+    expect(prompt).toContain('To achieve this');
+  });
+
+  it('loads the BisonFi cross-pair arbitrage prompt', () => {
+    renderWithConfig(<AIHeader />);
+
+    fireEvent.click(screen.getByText('Cross-Pair Arbitrage'));
+
+    const prompt = (screen.getByPlaceholderText('Describe a scenario to simulate...') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('BisonFi');
+    expect(prompt).toContain('Orca Whirlpool');
+    expect(prompt).toContain('SOL/USDT');
+    expect(prompt).toContain('1.5%');
+  });
+
   it('loads a Phoenix price shock prompt for a market the user pastes', () => {
     renderWithConfig(<AIHeader />);
 
@@ -141,6 +174,24 @@ describe('AIHeader', () => {
     const prompt = (screen.getByPlaceholderText('Describe a scenario to simulate...') as HTMLTextAreaElement).value;
     expect(prompt).toContain('<PASTE_MARKET_SYMBOL_OR_ADDRESS>');
     expect(prompt).toContain('10%');
+  });
+
+  it('sends the Chainlink chip to the model limited to Chainlink', async () => {
+    vi.mocked(getApiKey).mockReturnValue('test-api-key');
+    vi.mocked(streamAIResponse).mockImplementation(async function* () {
+      yield { type: 'done' as const, content: null };
+    });
+    renderWithConfig(<AIHeader />);
+
+    fireEvent.click(screen.getByText('Chainlink Price Crash'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Describe a scenario to simulate...'), { key: 'Enter' });
+
+    await waitFor(() => expect(streamAIResponse).toHaveBeenCalled());
+    const prompt = vi.mocked(streamAIResponse).mock.calls[0][1];
+    expect(prompt).toContain('SOL / USD');
+    expect(prompt).toContain('Use only these protocols: Chainlink.');
+    // A chip states only the goal; template ids live in the backend's llm_context.
+    expect(prompt).not.toContain('chainlink-data-feed');
   });
 
   it('renders the model selector button', () => {
