@@ -29,13 +29,18 @@ import AIHeader from './ai-header';
 import DraftField from './draft-field';
 import GenericBento from './generic-bento';
 import MarketMoveDialog from './market-move-dialog';
+import MeteoraStateDialog from './meteora-state-dialog';
+import PancakeswapStateDialog from './pancakeswap-state-dialog';
 import PhoenixStateDialog from './phoenix-state-dialog';
+import PmmFairValueDialog from './pmm-fair-value-dialog';
 import PumpGraduationDialog from './pump-graduation-dialog';
 import PumpSwapPriceShockDialog from './pump-swap-price-shock-dialog';
+import RaydiumStateDialog from './raydium-state-dialog';
 import ScenarioCard from './scenario-card';
 import ScenarioDetailOverview from './scenario-detail-overview';
 import ScenarioPresets from './scenario-presets';
 import type { ScenarioBentoItem, ScenariosBentoProps } from './scenarios-bento.types';
+import WhirlpoolStateDialog from './whirlpool-state-dialog';
 
 const ScenarioEditor = dynamic(() => import('./scenario-editor').then((mod) => mod.default), {
   ssr: false,
@@ -64,6 +69,11 @@ export default function ScenariosBento({
   const [pumpGraduationDialogOpen, setPumpGraduationDialogOpen] = useState(false);
   const [pumpSwapPriceShockDialogOpen, setPumpSwapPriceShockDialogOpen] = useState(false);
   const [phoenixStateDialogOpen, setPhoenixStateDialogOpen] = useState(false);
+  const [pmmFairValueDialogOpen, setPmmFairValueDialogOpen] = useState(false);
+  const [whirlpoolStateDialogOpen, setWhirlpoolStateDialogOpen] = useState(false);
+  const [meteoraStateDialogOpen, setMeteoraStateDialogOpen] = useState(false);
+  const [raydiumStateDialogOpen, setRaydiumStateDialogOpen] = useState(false);
+  const [pancakeswapStateDialogOpen, setPancakeswapStateDialogOpen] = useState(false);
   const [marketMoveDialogOpen, setMarketMoveDialogOpen] = useState(false);
 
   // Sync scenarios when initialScenarios changes
@@ -205,6 +215,76 @@ export default function ScenariosBento({
 
   const handlePhoenixStateCreated = (scenarioId: string) => {
     setPhoenixStateDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
+  const handleOpenPmmFairValueDialog = () => {
+    setPmmFairValueDialogOpen(true);
+  };
+
+  const handleClosePmmFairValueDialog = () => {
+    setPmmFairValueDialogOpen(false);
+  };
+
+  const handlePmmFairValueCreated = (scenarioId: string) => {
+    setPmmFairValueDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
+  const handleOpenWhirlpoolStateDialog = () => {
+    setWhirlpoolStateDialogOpen(true);
+  };
+
+  const handleCloseWhirlpoolStateDialog = () => {
+    setWhirlpoolStateDialogOpen(false);
+  };
+
+  const handleWhirlpoolStateCreated = (scenarioId: string) => {
+    setWhirlpoolStateDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
+  const handleOpenMeteoraStateDialog = () => {
+    setMeteoraStateDialogOpen(true);
+  };
+
+  const handleCloseMeteoraStateDialog = () => {
+    setMeteoraStateDialogOpen(false);
+  };
+
+  const handleMeteoraStateCreated = (scenarioId: string) => {
+    setMeteoraStateDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
+  const handleOpenRaydiumStateDialog = () => {
+    setRaydiumStateDialogOpen(true);
+  };
+
+  const handleCloseRaydiumStateDialog = () => {
+    setRaydiumStateDialogOpen(false);
+  };
+
+  const handleRaydiumStateCreated = (scenarioId: string) => {
+    setRaydiumStateDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
+  const handleOpenPancakeswapStateDialog = () => {
+    setPancakeswapStateDialogOpen(true);
+  };
+
+  const handleClosePancakeswapStateDialog = () => {
+    setPancakeswapStateDialogOpen(false);
+  };
+
+  const handlePancakeswapStateCreated = (scenarioId: string) => {
+    setPancakeswapStateDialogOpen(false);
     onRefresh?.();
     router.push(`/scenarios?id=${scenarioId}&tab=editor`);
   };
@@ -366,6 +446,11 @@ export default function ScenariosBento({
             onPumpGraduationSelect={handleOpenPumpGraduationDialog}
             onPumpSwapPriceShockSelect={handleOpenPumpSwapPriceShockDialog}
             onPhoenixStateSelect={handleOpenPhoenixStateDialog}
+            onPmmFairValueSelect={handleOpenPmmFairValueDialog}
+            onWhirlpoolStateSelect={handleOpenWhirlpoolStateDialog}
+            onMeteoraStateSelect={handleOpenMeteoraStateDialog}
+            onRaydiumStateSelect={handleOpenRaydiumStateDialog}
+            onPancakeswapStateSelect={handleOpenPancakeswapStateDialog}
             onMarketMoveSelect={handleOpenMarketMoveDialog}
           />
         </>
@@ -477,6 +562,41 @@ export default function ScenariosBento({
         rpcUrl={rpcUrl}
         onClose={handleClosePhoenixStateDialog}
         onCreated={handlePhoenixStateCreated}
+      />
+      <PmmFairValueDialog
+        open={pmmFairValueDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleClosePmmFairValueDialog}
+        onCreated={handlePmmFairValueCreated}
+      />
+      <WhirlpoolStateDialog
+        open={whirlpoolStateDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleCloseWhirlpoolStateDialog}
+        onCreated={handleWhirlpoolStateCreated}
+      />
+      <MeteoraStateDialog
+        open={meteoraStateDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleCloseMeteoraStateDialog}
+        onCreated={handleMeteoraStateCreated}
+      />
+      <RaydiumStateDialog
+        open={raydiumStateDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleCloseRaydiumStateDialog}
+        onCreated={handleRaydiumStateCreated}
+      />
+      <PancakeswapStateDialog
+        open={pancakeswapStateDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleClosePancakeswapStateDialog}
+        onCreated={handlePancakeswapStateCreated}
       />
       <MarketMoveDialog
         open={marketMoveDialogOpen}
