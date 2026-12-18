@@ -666,7 +666,7 @@ const stubScorchSurfnet = () => {
     data[615] = decimals;
     return data;
   };
-  const oracle = new Uint8Array(4144);
+  const oracle = new Uint8Array(4403);
   const view = new DataView(oracle.buffer);
   view.setBigUint64(210 + 32, BigInt('0xbe4677412dc9ecc3'), true);
   view.setBigUint64(218 + 32, BigInt(100), true);

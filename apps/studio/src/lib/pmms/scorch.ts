@@ -114,7 +114,7 @@ const SCORCH_CORE = 'ojh19ojaKduoJZuaJADhcVGp4xt1TcdAvZmpVsCorch';
 const SCORCH_ORACLE = 'HLixVmXdBqzP1sXT9au4BHcvUjDgx5ev16cEJdd9tUSM';
 const ASSET = { size: 624, tag: 1 };
 const PAIR = { size: 658, tag: 2 };
-const ORACLE_SIZE = 4144;
+const ORACLE_SIZE = 4403;
 const ORACLE_ROWS = 96;
 // The oracle stores rotl(plain XOR key, 17); the template takes plain × 2^17 and stays exact below 2^47.
 const PRICE_KEY = BigInt('0xf661df233bafd080');

@@ -125,7 +125,7 @@ const assetBytes = (index: number, decimals: number, tag = 1) => {
 
 // Row words as stored on mainnet: USDC (index 1) decodes to plain 1001060 and SOL (index 2) to 7111339.
 const oracleBytes = () => {
-  const data = new Uint8Array(4144);
+  const data = new Uint8Array(4403);
   const view = new DataView(data.buffer);
   view.setBigUint64(210 + 32, BigInt('0xbe4677412dc9ecc3'), true);
   view.setBigUint64(218 + 32, BigInt(100), true);
