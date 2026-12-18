@@ -1,11 +1,17 @@
 'use client';
 
 import { useAppConfig } from '@/hooks/use-app-config';
-import { featuredAccountInputs, getFeaturedAccounts, resolveFeaturedAccount } from '@/lib/featured-accounts';
+import {
+  featuredAccountInputs,
+  getFeaturedAccounts,
+  resolveFeaturedAccount,
+  type FeaturedAccounts,
+} from '@/lib/featured-accounts';
 import { getProtocolIcon } from '@/lib/protocol-icons';
 import {
   fetchDynamicRefOptions,
   flattenOverrideValues,
+  isKeepAliveOff,
   parseScenariosJson,
   scenarioDownloadFile,
   serializeScenarioJson,
@@ -89,6 +95,7 @@ interface Slot {
     overrides?: Record<string, unknown>;
     modifiedFields?: string[];
     fetchBeforeUse?: boolean;
+    keepAlive?: unknown[];
     account?: any; // Account address from template (Pubkey or PDA)
     original?: Record<string, unknown>; // Untouched backend override, passed through on save
   }[];
@@ -112,6 +119,7 @@ interface ScenarioEditorProps {
       action: string;
       account?: any; // Preserve account data from backend
       fetchBeforeUse?: boolean; // Preserve fetchBeforeUse flag from backend
+      keepAlive?: unknown[];
       overrides?: Record<string, unknown>; // Preserve the values/overrides from backend
       modifiedFields?: string[]; // Track which fields were modified
       original?: Record<string, unknown>; // Untouched backend override, passed through on save
@@ -142,6 +150,7 @@ const ENABLED_PROTOCOLS = [
   'Whirlpool',
   'Phoenix Eternal',
   'Meteora',
+  'PancakeSwap',
   'OnRe',
 ];
 
@@ -164,6 +173,31 @@ const PAUSED_CLOCK_WARNING =
 // A pubkey address the template leaves empty names no account; the override carries the one it targets.
 const leavesAccountToOverride = (address: any) =>
   !!address && typeof address === 'object' && !address.pda && !(address.pubkey || address.address || address.value);
+
+// A template that names no account, and has no accounts to offer, takes a pasted address in the account picker.
+const PASTED_ACCOUNT: FeaturedAccounts = {
+  label: 'Account',
+  description: 'The account this override changes. Paste its address.',
+  options: [],
+};
+
+const accountPickerFor = (template: any): FeaturedAccounts | undefined =>
+  getFeaturedAccounts(template?.id) ?? (leavesAccountToOverride(template?.address) ? PASTED_ACCOUNT : undefined);
+
+// A template with an account picker saves the picked account; any other template keeps its own address.
+const overrideAccount = (template: any, pubkey: string) =>
+  accountPickerFor(template) === PASTED_ACCOUNT
+    ? { pubkey }
+    : resolveFeaturedAccount(template?.id, template?.address, pubkey);
+
+type AccountIssue = 'missing' | 'foreign' | 'unverified';
+
+const accountIssueText = (issue: AccountIssue, protocol?: string) =>
+  ({
+    missing: 'No account at this address.',
+    foreign: `Not a ${protocol} account.`,
+    unverified: 'Could not read this account. Pick it again to retry.',
+  })[issue];
 
 // Token selector component using Catalyst Combobox. It lives at module scope: declared inside the
 // editor's render it would be a new component type on every render, so React would remount it,
@@ -267,12 +301,14 @@ export default function ScenarioEditor({
   const [selectedAction, setSelectedAction] = useState<Action | null>(null);
   const [accountData, setAccountData] = useState<Record<string, any>>({});
   const [selectedAccountPubkey, setSelectedAccountPubkey] = useState('');
+  const [selectedAccountIssue, setSelectedAccountIssue] = useState<AccountIssue | null>(null);
   const [modifiedFields, setModifiedFields] = useState<Set<string>>(new Set());
   // Which entry of an array field the user is editing, keyed by the array's path. Templates declare
   // one example index (Scope declares `prices.0.*`), but the entry you actually want differs per
   // asset - SOL is 3 on the Main Market, USDC 13 - so the index has to be selectable.
   const [arrayEntryIndex, setArrayEntryIndex] = useState<Record<string, string>>({});
   const [fetchBeforeUse, setFetchBeforeUse] = useState(false);
+  const [keepAlive, setKeepAlive] = useState(true);
   const [loadingAccountData, setLoadingAccountData] = useState(false);
   const [showProtocolPanel, setShowProtocolPanel] = useState(false);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -280,8 +316,8 @@ export default function ScenarioEditor({
   const [mouseX, setMouseX] = useState<number | null>(null);
   const [hasAnimated, setHasAnimated] = useState<Set<string>>(new Set());
   const initializedRef = useRef(false);
-  const featuredAccounts = getFeaturedAccounts(selectedAction?.template?.id);
-  const isAddressSelectionMissing = Boolean(featuredAccounts && selectedAccountPubkey.trim() === '');
+  const accountPicker = accountPickerFor(selectedAction?.template);
+  const isAddressSelectionMissing = Boolean(accountPicker && selectedAccountPubkey.trim() === '');
   const [currentPlaybackSlot, setCurrentPlaybackSlot] = useState<number>(0);
   const [playClock, setPlayClock] = useState<PlayClock>('running');
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
@@ -406,7 +442,7 @@ export default function ScenarioEditor({
           const overrides = slots.flatMap((slot) =>
             slot.actions.map((action) => {
               // The backend expects flat dot-notation values ("price_message.price": 123);
-              // fields edited in the UI live nested and are reachable via modifiedFields
+              // only the paths in modifiedFields are sent, not the rest of the account read
               const flatValues = flattenOverrideValues(action.overrides, action.modifiedFields);
 
               const original = (action.original ?? {}) as Partial<OverridePayload>;
@@ -422,7 +458,9 @@ export default function ScenarioEditor({
                 label: action.action,
                 enabled: original.enabled ?? true,
                 fetchBeforeUse: action.fetchBeforeUse || false,
+                keepAlive: action.keepAlive,
               };
+              if (!isKeepAliveOff(override.keepAlive)) delete override.keepAlive;
 
               // Only include account if it exists, don't send default values
               if (action.account) {
@@ -487,6 +525,7 @@ export default function ScenarioEditor({
           setModifiedFields(new Set());
           setArrayEntryIndex({});
           setFetchBeforeUse(false);
+          setKeepAlive(true);
         } else {
           // Check if the selected slot has more than 1 override
           const selectedSlot = slots.find((s) => s.id === selectedSlotId);
@@ -744,16 +783,30 @@ export default function ScenarioEditor({
   };
 
   // Register IDL and fetch account data when an action is selected
-  const handleActionSelect = async (action: Action, accountPubkey?: string) => {
+  const handleActionSelect = async (action: Action, accountPubkey?: string, pickedInOverride = false) => {
     const requestId = ++accountRequestRef.current;
     setSelectedAction(action);
-    setAccountData({});
-    setSelectedAccountPubkey(getFeaturedAccounts(action.template?.id) ? (accountPubkey ?? '') : '');
-    setModifiedFields(new Set()); // Clear modified fields when loading new action
-    setArrayEntryIndex({});
-    setFetchBeforeUse(false); // Reset fetch before use toggle
+    const picker = accountPickerFor(action.template);
+    const readsPastedAccount = !!accountPubkey && picker === PASTED_ACCOUNT;
+    // An account picked in the open override keeps the override's switches, and a retry of the same account
+    // keeps its fields too, so the edits of a reopened override outlive a failed read.
+    const keepsFields = pickedInOverride && accountPubkey === selectedAccountPubkey;
+    setSelectedAccountPubkey(picker ? (accountPubkey ?? '') : '');
+    setSelectedAccountIssue(null);
+    if (!keepsFields) {
+      setAccountData({});
+      setModifiedFields(new Set()); // Clear modified fields when loading new action
+      setArrayEntryIndex({});
+    }
+    if (!pickedInOverride) {
+      setFetchBeforeUse(false); // Reset fetch before use toggle
+      setKeepAlive(true);
+    }
 
-    if (!action.template?.idl || !action.template?.address) {
+    // Without an IDL, as on raw-layout templates, only a pasted account is read: nothing is decoded,
+    // but the read checks that the account exists.
+    const hasIdl = !!action.template?.idl;
+    if (!action.template?.address || (!hasIdl && !readsPastedAccount)) {
       console.warn('Action template missing IDL or address');
       setLoadingAccountData(false);
       return;
@@ -775,6 +828,10 @@ export default function ScenarioEditor({
       }
       // A PDA template, or one that leaves the account to the override, reads the saved account.
       if (accountPubkey && !addressString) addressString = accountPubkey;
+      if (!addressString && picker === PASTED_ACCOUNT) {
+        setLoadingAccountData(false);
+        return;
+      }
 
       // Step 1: Fetch account info, parsed as JSON when the template edits account fields
       logger.log('🔍 Fetching account info for address:', addressString);
@@ -795,7 +852,7 @@ export default function ScenarioEditor({
         method: 'getAccountInfo',
         params: [
           addressString,
-          inputsOnly
+          inputsOnly || !hasIdl
             ? { commitment: 'confirmed', encoding: 'base64', dataSlice: { offset: 0, length: 0 } }
             : { commitment: 'confirmed', encoding: 'jsonParsed' },
         ],
@@ -813,18 +870,37 @@ export default function ScenarioEditor({
       logger.log('✅ Account info received:', accountInfoData);
       if (requestId !== accountRequestRef.current) return;
 
-      if (accountInfoData.result?.value?.data?.parsed) {
+      const account = accountInfoData.result?.value;
+      let issue: AccountIssue | null = null;
+      if (readsPastedAccount) {
+        const programId = action.template.idl?.address;
+        if (accountInfoData.error) issue = 'unverified';
+        else if (!account) issue = 'missing';
+        else if (programId && account.owner !== programId) issue = 'foreign';
+      }
+      setSelectedAccountIssue(issue);
+
+      if (!issue && account?.data?.parsed) {
         // Populate accountData with the parsed data
-        const parsed = accountInfoData.result.value.data.parsed;
+        const parsed = account.data.parsed;
         logger.log('📊 Parsed account data:', parsed);
-        setAccountData(parsed);
+        setAccountData(keepsFields ? (previous) => ({ ...parsed, ...previous }) : parsed);
       }
 
       setLoadingAccountData(false);
     } catch (error) {
       console.error('Error loading account data:', error);
-      if (requestId === accountRequestRef.current) setLoadingAccountData(false);
+      if (requestId !== accountRequestRef.current) return;
+      if (readsPastedAccount) setSelectedAccountIssue('unverified');
+      setLoadingAccountData(false);
     }
+  };
+
+  // Reads a pasted account: the read fills the fields and pulls the account into the local VM, without
+  // which Play skips the override. Picking the address already read keeps the edits.
+  const readPastedAccount = (pubkey: string) => {
+    if (!selectedAction || (pubkey === selectedAccountPubkey && !selectedAccountIssue)) return;
+    handleActionSelect(selectedAction, pubkey, true);
   };
 
   // Picks the account a featured-account template writes, and fills the inputs the template declares
@@ -936,7 +1012,8 @@ export default function ScenarioEditor({
                 overrides: accountData,
                 modifiedFields: Array.from(modifiedFields),
                 fetchBeforeUse: fetchBeforeUse,
-                account: resolveFeaturedAccount(action.template?.id, action.template?.address, selectedAccountPubkey),
+                keepAlive: keepAlive ? undefined : [],
+                account: overrideAccount(action.template, selectedAccountPubkey),
               },
             ],
           };
@@ -976,17 +1053,12 @@ export default function ScenarioEditor({
                     overrides: accountData,
                     modifiedFields: Array.from(modifiedFields),
                     fetchBeforeUse: fetchBeforeUse,
-                    // A template with no address keeps the account the override was saved for, such as a trader
-                    // given to a preset. Any other address, a PDA included, comes from the template, so edited seed
-                    // fields such as a token or fee tier pick the new account. A featured-account template
-                    // saves the account picked in the editor.
-                    account:
-                      !getFeaturedAccounts(action.template?.id) &&
-                      leavesAccountToOverride(action.template?.address) &&
-                      existingAction.actionId === action.id &&
-                      existingAction.account?.pubkey
-                        ? existingAction.account
-                        : resolveFeaturedAccount(action.template?.id, action.template?.address, selectedAccountPubkey),
+                    keepAlive: keepAlive ? undefined : [],
+                    // A template with an account picker saves the picked account, which reopening fills with the
+                    // one the override was saved for, such as a trader given to a preset. Any other address, a PDA
+                    // included, comes from the template, so edited seed fields such as a token or fee tier pick the
+                    // new account.
+                    account: overrideAccount(action.template, selectedAccountPubkey),
                   }
                 : existingAction
             ),
@@ -1087,7 +1159,7 @@ export default function ScenarioEditor({
     const overrides = slots.flatMap((slot) =>
       slot.actions.map((action) => {
         // The backend expects flat dot-notation values ("price_message.price": 123);
-        // fields edited in the UI live nested and are reachable via modifiedFields
+        // only the paths in modifiedFields are sent, not the rest of the account read
         const flatValues = flattenOverrideValues(action.overrides, action.modifiedFields);
 
         const original = (action.original ?? {}) as Partial<OverridePayload>;
@@ -1103,7 +1175,9 @@ export default function ScenarioEditor({
           label: action.action,
           enabled: original.enabled ?? true,
           fetchBeforeUse: action.fetchBeforeUse || false,
+          keepAlive: action.keepAlive,
         };
+        if (!isKeepAliveOff(override.keepAlive)) delete override.keepAlive;
 
         // Only include account if it exists, don't send default values
         if (action.account) {
@@ -1329,6 +1403,8 @@ export default function ScenarioEditor({
     };
   }, [selectedAction, studioUrl, rpcUrl]);
 
+  const templateHasKeepAlive = (selectedAction?.template?.keepAlive?.length ?? 0) > 0;
+
   return (
     <div className="relative flex h-full">
       {/* Main Stage - Scrollable */}
@@ -1348,6 +1424,7 @@ export default function ScenarioEditor({
             setSelectedProduct(null);
             setEditingAction(null);
             setFetchBeforeUse(false);
+            setKeepAlive(true);
           }
         }}
       >
@@ -1547,6 +1624,7 @@ export default function ScenarioEditor({
 
                                                     // Extract constant_ref values from saved PDA seeds
                                                     // This restores "PDA Configuration" values when editing an existing override
+                                                    const seedFields = new Set<string>();
                                                     if (
                                                       action.account?.pda?.seeds &&
                                                       foundAction.template?.address?.pda?.seeds
@@ -1623,6 +1701,7 @@ export default function ScenarioEditor({
                                                               }
 
                                                               restoredData[propName] = savedPubkey;
+                                                              seedFields.add(propName);
                                                             }
                                                           }
 
@@ -1660,6 +1739,7 @@ export default function ScenarioEditor({
                                                               }
 
                                                               restoredData[propName] = savedValue;
+                                                              seedFields.add(propName);
                                                             }
                                                           }
 
@@ -1715,6 +1795,7 @@ export default function ScenarioEditor({
                                                               }
 
                                                               restoredData[propName] = hexValue;
+                                                              seedFields.add(propName);
                                                             }
                                                           }
 
@@ -1738,17 +1819,18 @@ export default function ScenarioEditor({
                                                     setAccountData(restoredData);
 
                                                     // Combine action.modifiedFields with any restored constant_ref fields
-                                                    const allModifiedFields = new Set(action.modifiedFields || []);
-                                                    // Add all keys from restoredData that came from PDA seeds
-                                                    Object.keys(restoredData).forEach((key) => {
-                                                      if (restoredData[key] !== undefined && restoredData[key] !== '') {
-                                                        allModifiedFields.add(key);
-                                                      }
-                                                    });
+                                                    // An action that names no modified fields owns every value it carries
+                                                    const allModifiedFields = new Set([
+                                                      ...(action.modifiedFields ?? Object.keys(action.overrides ?? {})),
+                                                      ...seedFields,
+                                                    ]);
                                                     setModifiedFields(allModifiedFields);
                                                     if (action.fetchBeforeUse !== undefined) {
                                                       setFetchBeforeUse(action.fetchBeforeUse);
                                                     }
+                                                    // Also behind a hidden switch: a saved [] still stops the keep-alive
+                                                    // earlier overrides of the account started
+                                                    setKeepAlive(!isKeepAliveOff(action.keepAlive));
                                                   }
                                                 }
 
@@ -1865,7 +1947,7 @@ export default function ScenarioEditor({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 100, opacity: 0 }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
-            className="pointer-events-none fixed left-1/2 z-50 w-[1120px] -translate-x-1/2"
+            className="pointer-events-none fixed left-1/2 z-50 w-[calc(100%-2rem)] max-w-[1120px] -translate-x-1/2"
             style={{ bottom: '16px' }}
           >
             <div className="pointer-events-auto flex flex-col gap-4">
@@ -1895,46 +1977,48 @@ export default function ScenarioEditor({
                   </div>
                 </div>
 
-                {/* Protocol Icons Grid - Single Row */}
-                <div className="flex justify-center gap-6">
-                  {protocolsLoading ? (
-                    <div className="text-sm text-zinc-500">Loading protocols...</div>
-                  ) : filteredProtocols.length === 0 ? (
-                    <div className="text-sm text-zinc-500">No protocols found</div>
-                  ) : (
-                    filteredProtocols.map((protocol) => {
-                      const iconSrc = getProtocolIcon(protocol.id, protocol.icon_url);
+                {/* Protocol Icons - one row, scrolled sideways when it is wider than the toolbox */}
+                <div className="overflow-x-auto py-2">
+                  <div className="mx-auto flex w-max gap-6 px-2">
+                    {protocolsLoading ? (
+                      <div className="text-sm text-zinc-500">Loading protocols...</div>
+                    ) : filteredProtocols.length === 0 ? (
+                      <div className="text-sm text-zinc-500">No protocols found</div>
+                    ) : (
+                      filteredProtocols.map((protocol) => {
+                        const iconSrc = getProtocolIcon(protocol.id, protocol.icon_url);
 
-                      return (
-                        <div
-                          key={protocol.id}
-                          className="group cursor-pointer"
-                          onClick={() => {
-                            setSelectedProtocol(protocol);
-                            setSelectedProduct(null);
-                            // With products, the panel asks which one before showing overrides
-                            if (protocol.products?.length) {
-                              setSelectedAction(null);
-                            } else if (protocol.actions.length > 0) {
-                              handleActionSelect(protocol.actions[0]);
-                            } else {
-                              setSelectedAction(null);
-                            }
-                            setShowProtocolPanel(true);
-                          }}
-                        >
-                          <div className="flex flex-col items-center gap-2">
-                            <div className="flex h-16 w-16 items-center justify-center transition-all group-hover:scale-110">
-                              <img src={iconSrc} alt={protocol.title} className="h-16 w-16" />
+                        return (
+                          <div
+                            key={protocol.id}
+                            className="group cursor-pointer"
+                            onClick={() => {
+                              setSelectedProtocol(protocol);
+                              setSelectedProduct(null);
+                              // With products, the panel asks which one before showing overrides
+                              if (protocol.products?.length) {
+                                setSelectedAction(null);
+                              } else if (protocol.actions.length > 0) {
+                                handleActionSelect(protocol.actions[0]);
+                              } else {
+                                setSelectedAction(null);
+                              }
+                              setShowProtocolPanel(true);
+                            }}
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <div className="flex h-16 w-16 items-center justify-center transition-all group-hover:scale-110">
+                                <img src={iconSrc} alt={protocol.title} className="h-16 w-16" />
+                              </div>
+                              <span className="text-center text-xs font-medium text-zinc-400 transition-colors group-hover:text-zinc-100">
+                                {protocol.title}
+                              </span>
                             </div>
-                            <span className="text-center text-xs font-medium text-zinc-400 transition-colors group-hover:text-zinc-100">
-                              {protocol.title}
-                            </span>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </motion.div>
 
@@ -1964,6 +2048,7 @@ export default function ScenarioEditor({
                                 setModifiedFields(new Set());
                                 setArrayEntryIndex({});
                                 setFetchBeforeUse(false);
+                                setKeepAlive(true);
                               }}
                               title="Back to Kamino products"
                               className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
@@ -1995,6 +2080,7 @@ export default function ScenarioEditor({
                             setModifiedFields(new Set());
                             setArrayEntryIndex({});
                             setFetchBeforeUse(false);
+                            setKeepAlive(true);
                           }}
                           className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                         >
@@ -2080,12 +2166,30 @@ export default function ScenarioEditor({
                                     <div className="flex items-center gap-3">
                                       <label className="text-sm text-zinc-400">Fetch before use</label>
                                       <Switch checked={fetchBeforeUse} onChange={setFetchBeforeUse} color="purple" />
+                                      {templateHasKeepAlive && (
+                                        <>
+                                          <label className="text-sm text-zinc-400">Keep alive</label>
+                                          <Switch
+                                            aria-label="Keep alive"
+                                            checked={keepAlive}
+                                            onChange={setKeepAlive}
+                                            color="purple"
+                                          />
+                                        </>
+                                      )}
                                     </div>
                                   </div>
                                   <p className="mt-2 text-xs text-zinc-500">
                                     Fetch account data just before transaction execution. Useful for price feeds, oracle
                                     updates, and dynamic balances.
                                   </p>
+                                  {templateHasKeepAlive && (
+                                    <p className="mt-1 text-xs text-zinc-500">
+                                      Keep alive: the template keeps this account fresh every slot. Off: from this
+                                      override on, nothing refreshes this account, so its fields age (for example to
+                                      test a stale price).
+                                    </p>
+                                  )}
                                 </div>
                                 {loadingAccountData ? (
                                   <div className="flex flex-1 items-center justify-center">
@@ -2620,7 +2724,7 @@ export default function ScenarioEditor({
                                             description: prop.description,
                                           }));
                                         const constantRefProps = [
-                                          ...(featuredAccounts
+                                          ...(accountPicker
                                             ? [{ name: '__account__', type: 'constant_ref', isAccountSelector: true }]
                                             : []),
                                           ...propertyConstantRefs,
@@ -2631,11 +2735,11 @@ export default function ScenarioEditor({
                                         return (
                                           <div className="mb-6 space-y-4 rounded-lg border border-zinc-600/50 bg-zinc-800/20 p-4">
                                             <h5 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
-                                              {featuredAccounts ? 'Account selection' : 'PDA Configuration'}
+                                              {accountPicker ? 'Account selection' : 'PDA Configuration'}
                                             </h5>
                                             {constantRefProps.map((prop: any) => {
                                               const constantDef = prop.isAccountSelector
-                                                ? featuredAccounts
+                                                ? accountPicker
                                                 : prop.constantDef;
                                               const fieldPath = prop.name;
                                               const rawValue = prop.isAccountSelector
@@ -2647,7 +2751,9 @@ export default function ScenarioEditor({
                                                 ? currentValue !== ''
                                                 : modifiedFields.has(fieldPath);
                                               const onValueChange = prop.isAccountSelector
-                                                ? changeFeaturedAccount
+                                                ? accountPicker === PASTED_ACCOUNT
+                                                  ? readPastedAccount
+                                                  : changeFeaturedAccount
                                                 : (value: string) => setValue(fieldPath, value);
 
                                               // A live list is always searchable and takes custom values;
@@ -2710,6 +2816,12 @@ export default function ScenarioEditor({
                                                         </option>
                                                       ))}
                                                     </Select>
+                                                  )}
+
+                                                  {prop.isAccountSelector && selectedAccountIssue && (
+                                                    <p role="status" className="text-sm text-red-400">
+                                                      {accountIssueText(selectedAccountIssue, selectedProtocol?.title)}
+                                                    </p>
                                                   )}
 
                                                   {/* Show selected token details */}
@@ -2803,9 +2915,15 @@ export default function ScenarioEditor({
                                           setModifiedFields(new Set());
                                           setArrayEntryIndex({});
                                           setFetchBeforeUse(false);
+                                          setKeepAlive(true);
                                         }
                                       }}
-                                      disabled={!selectedSlotId || !selectedAction || isAddressSelectionMissing}
+                                      disabled={
+                                        !selectedSlotId ||
+                                        !selectedAction ||
+                                        isAddressSelectionMissing ||
+                                        !!selectedAccountIssue
+                                      }
                                       className="w-[300px] rounded-lg bg-yellow-500 px-6 py-3 font-semibold text-zinc-900 transition-all hover:bg-yellow-400 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                       {editingAction

@@ -1,5 +1,5 @@
 import type { ScenarioBentoItem } from '@/components/svm/scenarios-bento.types';
-import { getBase64Encoder, isAddress } from '@solana/kit';
+import { getAddressDecoder, getBase64Encoder, isAddress } from '@solana/kit';
 import { isSafeNumber, LosslessNumber, parse, stringify } from 'lossless-json';
 import { callMCPTool, fetchMCPTools } from './ai-client';
 import { getProtocolAiContext } from './featured-accounts';
@@ -20,7 +20,30 @@ import {
   planMeteoraPriceShock,
   validatePriceFactor,
 } from './meteora-price-shock';
+import {
+  AMM_CONFIG_LEN,
+  AMM_CONFIG_OFFSET,
+  buildPancakeswapPriceShockScenario,
+  checkAccount,
+  checkPoolState,
+  pancakeswapScenario,
+  planPancakeswapPriceShock,
+  type PoolAccount,
+  validatePriceFactor as validatePancakeswapPriceFactor,
+} from './pancakeswap-price-shock';
 import { PROTOCOLS } from './protocol-icons';
+import { buildCpmmPriceShockScenario, cpmmVaultAmountsAfterShock, cpmmVaults } from './raydium-cpmm-price-shock';
+import {
+  buildPriceShockScenario,
+  checkAmmConfig,
+  clmmAmmConfig,
+  planPriceShock,
+  RAYDIUM_CLMM_POOL_STATE_TEMPLATE_ID,
+  type RaydiumClmmAccount,
+  liquidityAfterShock as raydiumLiquidityAfterShock,
+  tickArrayAddress,
+  validatePriceFactor as validateRaydiumPriceFactor,
+} from './raydium-price-shock';
 import type { Scenario } from './scenarios-data';
 import {
   assertTickArrayExists,
@@ -838,6 +861,305 @@ export async function createMeteoraPairHaltScenario(studioUrl: string, pool: str
   });
 }
 
+export type RaydiumScenarioResult = { id: string };
+
+async function raydiumTemplate(studioUrl: string, templateId: string): Promise<ScenarioTemplate> {
+  const response = await fetch(`${studioUrl}/v1/scenarios/templates`);
+  if (!response.ok) throw new Error(`Failed to load scenario templates: ${response.status}`);
+  const template = findScenarioTemplate((await response.json()) as ScenarioTemplate[], templateId);
+  if (!template) throw new Error(`Raydium template ${templateId} is unavailable`);
+  return template;
+}
+
+async function postRaydiumScenario(
+  studioUrl: string,
+  scenario: Record<string, unknown>
+): Promise<RaydiumScenarioResult> {
+  const body = stringify(scenario);
+  if (!body) throw new Error('Failed to serialize Raydium scenario');
+  const response = await fetch(`${studioUrl}/v1/scenarios`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+  if (!response.ok) throw new Error((await response.text()) || `Failed to create Raydium scenario: ${response.status}`);
+  const result = (await response.json()) as { id?: string };
+  if (!result.id) throw new Error('Surfpool returned no scenario id');
+  return { id: result.id };
+}
+
+function templateScenario(
+  name: string,
+  description: string,
+  override: { templateId: string; values: Record<string, unknown>; label: string; account: unknown },
+  tags: string[]
+) {
+  return {
+    id: crypto.randomUUID(),
+    name,
+    description,
+    overrides: [{ id: crypto.randomUUID(), ...override, scenarioRelativeSlot: 0, enabled: true, fetchBeforeUse: true }],
+    tags,
+  };
+}
+
+async function fetchRaydiumAccounts(rpcUrl: string, accounts: string[]): Promise<(RaydiumClmmAccount | null)[]> {
+  const found: (RaydiumClmmAccount | null)[] = [];
+  for (let start = 0; start < accounts.length; start += 100) {
+    const requested = accounts.slice(start, start + 100);
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getMultipleAccounts',
+        params: [requested, { encoding: 'base64', commitment: 'confirmed' }],
+      }),
+    });
+    if (!response.ok) throw new Error(`Failed to read accounts from the surfnet: ${response.status}`);
+
+    const payload = (await response.json()) as {
+      result?: { value: ({ owner: string; data: [string, string] } | null)[] };
+      error?: { message?: string };
+    };
+    if (payload.error) throw new Error(payload.error.message || 'Failed to read accounts from the surfnet');
+    const values = payload.result?.value ?? [];
+    if (values.length !== requested.length) {
+      throw new Error(`The surfnet returned ${values.length} accounts for ${requested.length} requested`);
+    }
+    for (const value of values) {
+      found.push(value ? { owner: value.owner, data: new Uint8Array(getBase64Encoder().encode(value.data[0])) } : null);
+    }
+  }
+  return found;
+}
+
+/** sqrt_price_x64, tick_current and liquidity move together; the tick arrays on the path give the new liquidity. */
+export async function createRaydiumClmmPriceShockScenario(
+  studioUrl: string,
+  rpcUrl: string,
+  pool: string,
+  priceFactor: string
+): Promise<RaydiumScenarioResult> {
+  const normalizedPool = pool.trim();
+  const factor = Number(priceFactor.trim());
+  if (!priceFactor.trim() || Number.isNaN(factor)) {
+    throw new Error(`Invalid price factor "${priceFactor}": expected a decimal number such as 0.5`);
+  }
+  validateRaydiumPriceFactor(factor);
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+
+  await raydiumTemplate(studioUrl, RAYDIUM_CLMM_POOL_STATE_TEMPLATE_ID);
+  const [poolAccount] = await fetchRaydiumAccounts(rpcUrl, [normalizedPool]);
+  if (!poolAccount) throw new Error(`Raydium CLMM pool ${normalizedPool} was not found`);
+
+  const plan = planPriceShock(normalizedPool, poolAccount, factor);
+  const pathArrays = await Promise.all(plan.pathStartIndexes.map((start) => tickArrayAddress(normalizedPool, start)));
+  const pathAccounts = await fetchRaydiumAccounts(rpcUrl, pathArrays);
+
+  return postRaydiumScenario(studioUrl, buildPriceShockScenario(plan, raydiumLiquidityAfterShock(plan, pathAccounts)));
+}
+
+/** A CPMM pool prices off its two vaults, so the shock writes both token balances, not the pool. */
+export async function createRaydiumCpmmPriceShockScenario(
+  studioUrl: string,
+  rpcUrl: string,
+  pool: string,
+  priceFactor: string
+): Promise<RaydiumScenarioResult> {
+  const normalizedPool = pool.trim();
+  const factor = Number(priceFactor.trim());
+  if (!priceFactor.trim() || Number.isNaN(factor)) {
+    throw new Error(`Invalid price factor "${priceFactor}": expected a decimal number such as 0.5`);
+  }
+  validateRaydiumPriceFactor(factor);
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+
+  await raydiumTemplate(studioUrl, 'spl-token-account-balance');
+  const [poolAccount] = await fetchRaydiumAccounts(rpcUrl, [normalizedPool]);
+  if (!poolAccount) throw new Error(`Raydium CPMM pool ${normalizedPool} was not found`);
+  const vaults = cpmmVaults(normalizedPool, poolAccount);
+  const amounts = cpmmVaultAmountsAfterShock(poolAccount, await fetchRaydiumAccounts(rpcUrl, vaults), vaults, factor);
+
+  return postRaydiumScenario(studioUrl, buildCpmmPriceShockScenario(normalizedPool, factor, vaults, amounts));
+}
+
+/** AMM v4 pools are keypair accounts (no PDA to derive), so the pool address is the override's pubkey. */
+export async function createRaydiumAmmPoolStatusScenario(studioUrl: string, pool: string, status: string) {
+  const normalizedPool = pool.trim();
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+
+  const template = await raydiumTemplate(studioUrl, 'raydium-amm-pool-state');
+  const scenario = templateScenario(
+    `Raydium AMM v4 Pool Status (${normalizedPool.slice(0, 6)}…)`,
+    "Change which operations a Raydium AMM v4 pool's status allows.",
+    {
+      templateId: template.id,
+      values: { status: Number(status) },
+      label: 'Raydium AMM v4 pool status',
+      account: { pubkey: normalizedPool },
+    },
+    ['raydium', 'pool-status']
+  );
+  return postRaydiumScenario(studioUrl, scenario);
+}
+
+/** A fee tier is the AmmConfig a pool points to, so it is read off the pool and overridden by pubkey. */
+export async function createRaydiumClmmFeeTierScenario(
+  studioUrl: string,
+  rpcUrl: string,
+  pool: string,
+  feeBps: string
+): Promise<RaydiumScenarioResult> {
+  const normalizedPool = pool.trim();
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+  if (!/^\d+$/.test(feeBps.trim()) || Number(feeBps.trim()) >= 10000) {
+    throw new Error(`fee must be a whole number of basis points below 10000, not "${feeBps}"`);
+  }
+
+  const template = await raydiumTemplate(studioUrl, 'raydium-clmm-amm-config');
+  const [poolAccount] = await fetchRaydiumAccounts(rpcUrl, [normalizedPool]);
+  if (!poolAccount) throw new Error(`Raydium CLMM pool ${normalizedPool} was not found`);
+  const config = clmmAmmConfig(normalizedPool, poolAccount);
+  const [configAccount] = await fetchRaydiumAccounts(rpcUrl, [config]);
+  checkAmmConfig(config, configAccount);
+
+  const bps = feeBps.trim();
+  const scenario = templateScenario(
+    `Raydium CLMM Fee Tier ${bps} bps (${normalizedPool.slice(0, 6)}…)`,
+    "Change the trade fee of a Raydium CLMM pool's fee tier. Every pool on that tier is affected.",
+    {
+      templateId: template.id,
+      values: { trade_fee_rate: Number(bps) * 100 },
+      label: 'Raydium CLMM fee tier',
+      account: { pubkey: config },
+    },
+    ['raydium', 'fee-tier']
+  );
+  return postRaydiumScenario(studioUrl, scenario);
+}
+
+export type PancakeswapScenarioResult = { id: string };
+
+const PANCAKESWAP_CONFIG_TEMPLATE_ID = 'pancakeswap-clmm-amm-config';
+
+async function postPancakeswapScenario(studioUrl: string, scenario: object): Promise<PancakeswapScenarioResult> {
+  const body = stringify(scenario);
+  if (!body) throw new Error('Failed to serialize PancakeSwap scenario');
+
+  const response = await fetch(`${studioUrl}/v1/scenarios`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || `Failed to create PancakeSwap scenario: ${response.status}`);
+  }
+
+  const result = (await response.json()) as { id?: string };
+  if (!result.id) throw new Error('Surfpool returned no scenario id');
+  return { id: result.id };
+}
+
+async function fetchSurfnetAccounts(rpcUrl: string, accounts: string[]): Promise<(PoolAccount | null)[]> {
+  const found: (PoolAccount | null)[] = [];
+  for (let start = 0; start < accounts.length; start += 100) {
+    const batch = accounts.slice(start, start + 100);
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getMultipleAccounts',
+        params: [batch, { encoding: 'base64', commitment: 'confirmed' }],
+      }),
+    });
+    if (!response.ok) throw new Error(`Failed to read accounts from the surfnet: ${response.status}`);
+
+    const result = (await response.json()) as {
+      error?: { message?: string };
+      result?: { value: ({ owner: string; data: [string, string] } | null)[] };
+    };
+    if (result.error) throw new Error(`Failed to read accounts from the surfnet: ${result.error.message}`);
+    const values = result.result?.value ?? [];
+    // Callers match each account to its request by position, so a short reply would shift them all.
+    if (values.length !== batch.length) {
+      throw new Error(
+        `Failed to read accounts from the surfnet: asked for ${batch.length} accounts, got ${values.length}`
+      );
+    }
+    for (const value of values) {
+      found.push(
+        value ? { owner: value.owner, data: Uint8Array.from(atob(value.data[0]), (char) => char.charCodeAt(0)) } : null
+      );
+    }
+  }
+  return found;
+}
+
+// sqrt_price_x64, tick_current and liquidity move together; the tick arrays on the path give the new liquidity.
+export async function createPancakeswapPriceShockScenario(
+  studioUrl: string,
+  rpcUrl: string,
+  pool: string,
+  priceFactor: string
+): Promise<PancakeswapScenarioResult> {
+  const normalizedPool = pool.trim();
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+  const factor = Number(priceFactor.trim());
+  validatePancakeswapPriceFactor(factor);
+
+  const [poolAccount] = await fetchSurfnetAccounts(rpcUrl, [normalizedPool]);
+  if (!poolAccount) throw new Error(`PancakeSwap pool ${normalizedPool} was not found`);
+
+  const plan = await planPancakeswapPriceShock(normalizedPool, poolAccount, factor);
+  const pathAccounts = await fetchSurfnetAccounts(
+    rpcUrl,
+    plan.pathTickArrays.map((tickArray) => tickArray.address)
+  );
+  return postPancakeswapScenario(studioUrl, buildPancakeswapPriceShockScenario(plan, pathAccounts));
+}
+
+export async function createPancakeswapClmmFeeTierScenario(
+  studioUrl: string,
+  rpcUrl: string,
+  pool: string,
+  feeBps: string
+): Promise<PancakeswapScenarioResult> {
+  const normalizedPool = pool.trim();
+  if (!isAddress(normalizedPool)) throw new Error(`Invalid pool address: ${normalizedPool}`);
+  const bps = feeBps.trim();
+  if (!/^\d+$/.test(bps) || Number(bps) >= 10000) {
+    throw new Error(`fee must be a whole number of basis points below 10000, not "${feeBps}"`);
+  }
+
+  const [poolAccount] = await fetchSurfnetAccounts(rpcUrl, [normalizedPool]);
+  if (!poolAccount) throw new Error(`PancakeSwap pool ${normalizedPool} was not found`);
+  checkPoolState(normalizedPool, poolAccount);
+  const config = getAddressDecoder().decode(poolAccount.data.subarray(AMM_CONFIG_OFFSET, AMM_CONFIG_OFFSET + 32));
+
+  const [configAccount] = await fetchSurfnetAccounts(rpcUrl, [config]);
+  if (!configAccount) throw new Error(`AmmConfig ${config} of pool ${normalizedPool} was not found`);
+  checkAccount(config, configAccount, AMM_CONFIG_LEN, 'AmmConfig');
+
+  const scenario = pancakeswapScenario(
+    `PancakeSwap CLMM Fee Tier ${bps} bps (${normalizedPool.slice(0, 6)}…)`,
+    "Change the trade fee of a PancakeSwap CLMM pool's fee tier. Every pool on that tier is affected.",
+    {
+      templateId: PANCAKESWAP_CONFIG_TEMPLATE_ID,
+      values: { trade_fee_rate: Number(bps) * 100 },
+      scenarioRelativeSlot: 0,
+      label: 'PancakeSwap CLMM fee tier',
+      account: { pubkey: config },
+    },
+    ['pancakeswap', 'fee-tier']
+  );
+  return postPancakeswapScenario(studioUrl, scenario);
+}
+
 /**
  * Build the POST body for creating a new scenario.
  */
@@ -864,15 +1186,20 @@ export type OverridePayload = {
   label: string;
   enabled: boolean;
   fetchBeforeUse: boolean;
+  keepAlive?: unknown[];
   account?: unknown;
   [passthrough: string]: unknown;
 };
+
+// Only [] has meaning: keep-alive off for the account from this override on. Absent, or any other value,
+// keeps the template's. The engine refuses a boolean, so a payload sends keepAlive only when this is true.
+export const isKeepAliveOff = (keepAlive: unknown) => Array.isArray(keepAlive) && keepAlive.length === 0;
 
 /**
  * Convert a scenario's steps/actions into the backend "overrides" format
  * and return the full PATCH payload. Mirrors the scenario editor's sync
  * payload: everything loaded from the backend (override ids, values, account,
- * fetchBeforeUse, enabled, tags) is carried through, so a metadata-only
+ * fetchBeforeUse, keepAlive, enabled, tags) is carried through, so a metadata-only
  * update cannot strip a scenario of its data.
  */
 export function buildUpdatePayload(scenario: Scenario) {
@@ -889,7 +1216,9 @@ export function buildUpdatePayload(scenario: Scenario) {
         label: action.action,
         enabled: original.enabled ?? true,
         fetchBeforeUse: action.fetchBeforeUse || false,
+        keepAlive: action.keepAlive,
       };
+      if (!isKeepAliveOff(override.keepAlive)) delete override.keepAlive;
       if (action.account) {
         override.account = action.account;
       }
@@ -909,10 +1238,11 @@ export function buildUpdatePayload(scenario: Scenario) {
 /**
  * Collect an action's override values into the flat dot-notation map the backend expects.
  *
- * Values arrive in two shapes: entries restored from the backend (and constant_ref selections
- * like feed_id) are already flat at the top level, while fields edited in the UI live nested
- * inside the account-shaped editing state, reachable only through their dotted paths in
- * modifiedFields. Dropping either shape loses data, so both are collected.
+ * Only the paths in modifiedFields are sent. In the editor, overrides is the whole account as it
+ * was read when the override was selected, so any other field is a stale snapshot that would
+ * overwrite the live account when the scenario plays. A path is either a flat key (values
+ * restored from the backend) or a dotted path into the nested editing state. Without
+ * modifiedFields, every top-level value is the intended one and is kept.
  */
 export function flattenOverrideValues(
   overrides: Record<string, unknown> | undefined,
@@ -925,22 +1255,19 @@ export function flattenOverrideValues(
   const isNestedObject = (value: unknown): boolean =>
     value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof LosslessNumber);
 
-  for (const [key, value] of Object.entries(overrides)) {
-    if (!isNestedObject(value)) {
-      flat[key] = value;
-    }
-  }
-
-  for (const path of modifiedFields ?? []) {
-    if (path in flat) continue;
-
+  for (const path of modifiedFields ?? Object.keys(overrides)) {
     let current: unknown = overrides;
-    for (const key of path.split('.')) {
-      if (isNestedObject(current)) {
-        current = (current as Record<string, unknown>)[key];
-      } else {
-        current = undefined;
-        break;
+    if (Object.prototype.hasOwnProperty.call(overrides, path)) {
+      current = overrides[path];
+    } else {
+      // Arrays are walked too: a path such as prices.3.price.value edits one entry of an array.
+      for (const key of path.split('.')) {
+        if ((isNestedObject(current) || Array.isArray(current)) && Object.prototype.hasOwnProperty.call(current, key)) {
+          current = (current as Record<string, unknown>)[key];
+        } else {
+          current = undefined;
+          break;
+        }
       }
     }
 
