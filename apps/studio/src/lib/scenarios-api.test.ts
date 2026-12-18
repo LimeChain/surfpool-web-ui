@@ -1540,6 +1540,14 @@ describe('u64 precision across the edit/save flow (path 2)', () => {
     expect(typeof toScenarioNumber('42')).toBe('number');
   });
 
+  it('toScenarioNumber sends an integer wider than 64 bits as a decimal string', () => {
+    expect(toScenarioNumber('5427949582765380709301894')).toBe('5427949582765380709301894');
+    expect(toScenarioNumber('-170141183460469231731687303715884105728')).toBe(
+      '-170141183460469231731687303715884105728'
+    );
+    expect(toScenarioNumber('18446744073709551615')).toBeInstanceOf(LosslessNumber);
+  });
+
   it('flattenOverrideValues treats a LosslessNumber as a value, not a nested object', () => {
     const flat = flattenOverrideValues({ sqrt_price: new LosslessNumber(EXACT), nested: { a: 1 } }, [
       'sqrt_price',

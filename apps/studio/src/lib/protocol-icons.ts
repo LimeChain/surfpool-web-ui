@@ -21,6 +21,7 @@ export const PROTOCOLS: Protocol[] = [
   { id: 'humidifi', name: 'HumidiFi', icon: '/assets/humidifi.svg' },
   { id: 'goonfi', name: 'GoonFi', icon: '/assets/goonfi.svg' },
   { id: 'pancakeswap', name: 'PancakeSwap', icon: '/assets/pancakeswap.svg' },
+  { id: 'save', name: 'Save', icon: '/assets/save.svg' },
 ];
 
 // Shared protocol icon mappings (derived from PROTOCOLS for backwards compatibility)
