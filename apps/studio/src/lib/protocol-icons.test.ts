@@ -32,6 +32,7 @@ describe('PROTOCOL_ICONS', () => {
     expect(PROTOCOL_ICONS['phoenix-eternal']).toBe('/assets/phoenix.svg');
     expect(PROTOCOL_ICONS['goonfi']).toBe('/assets/goonfi.svg');
     expect(PROTOCOL_ICONS['humidifi']).toBe('/assets/humidifi.svg');
+    expect(PROTOCOL_ICONS['manifest']).toBe('/assets/manifest.svg');
   });
 
   it('has the same number of entries as PROTOCOLS', () => {

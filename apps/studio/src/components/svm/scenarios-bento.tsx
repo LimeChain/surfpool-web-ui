@@ -28,6 +28,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import AIHeader from './ai-header';
 import DraftField from './draft-field';
 import GenericBento from './generic-bento';
+import MarketMoveDialog from './market-move-dialog';
 import MeteoraStateDialog from './meteora-state-dialog';
 import PancakeswapStateDialog from './pancakeswap-state-dialog';
 import PhoenixStateDialog from './phoenix-state-dialog';
@@ -73,6 +74,7 @@ export default function ScenariosBento({
   const [meteoraStateDialogOpen, setMeteoraStateDialogOpen] = useState(false);
   const [raydiumStateDialogOpen, setRaydiumStateDialogOpen] = useState(false);
   const [pancakeswapStateDialogOpen, setPancakeswapStateDialogOpen] = useState(false);
+  const [marketMoveDialogOpen, setMarketMoveDialogOpen] = useState(false);
 
   // Sync scenarios when initialScenarios changes
   useEffect(() => {
@@ -287,6 +289,20 @@ export default function ScenariosBento({
     router.push(`/scenarios?id=${scenarioId}&tab=editor`);
   };
 
+  const handleOpenMarketMoveDialog = () => {
+    setMarketMoveDialogOpen(true);
+  };
+
+  const handleCloseMarketMoveDialog = () => {
+    setMarketMoveDialogOpen(false);
+  };
+
+  const handleMarketMoveCreated = (scenarioId: string) => {
+    setMarketMoveDialogOpen(false);
+    onRefresh?.();
+    router.push(`/scenarios?id=${scenarioId}&tab=editor`);
+  };
+
   // Update scenario
   const handleUpdateScenario = async (id: string, updates: Partial<Scenario>) => {
     const scenario = scenarios.find((s) => s.id === id);
@@ -435,6 +451,7 @@ export default function ScenariosBento({
             onMeteoraStateSelect={handleOpenMeteoraStateDialog}
             onRaydiumStateSelect={handleOpenRaydiumStateDialog}
             onPancakeswapStateSelect={handleOpenPancakeswapStateDialog}
+            onMarketMoveSelect={handleOpenMarketMoveDialog}
           />
         </>
       )}
@@ -580,6 +597,13 @@ export default function ScenariosBento({
         rpcUrl={rpcUrl}
         onClose={handleClosePancakeswapStateDialog}
         onCreated={handlePancakeswapStateCreated}
+      />
+      <MarketMoveDialog
+        open={marketMoveDialogOpen}
+        studioUrl={studioUrl}
+        rpcUrl={rpcUrl}
+        onClose={handleCloseMarketMoveDialog}
+        onCreated={handleMarketMoveCreated}
       />
     </div>
   );

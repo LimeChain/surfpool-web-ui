@@ -16,6 +16,7 @@ describe('ScenarioPresets', () => {
         onMeteoraStateSelect={vi.fn()}
         onRaydiumStateSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Pump graduation/i }));
@@ -36,6 +37,7 @@ describe('ScenarioPresets', () => {
         onMeteoraStateSelect={vi.fn()}
         onRaydiumStateSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /PumpSwap price shock/i }));
@@ -56,6 +58,7 @@ describe('ScenarioPresets', () => {
         onMeteoraStateSelect={vi.fn()}
         onRaydiumStateSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Phoenix state/i }));
@@ -76,6 +79,7 @@ describe('ScenarioPresets', () => {
         onPmmFairValueSelect={onPmmFairValueSelect}
         onWhirlpoolStateSelect={vi.fn()}
         onMeteoraStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /PMM fair value/i }));
@@ -96,6 +100,7 @@ describe('ScenarioPresets', () => {
         onMeteoraStateSelect={vi.fn()}
         onRaydiumStateSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Whirlpool state/i }));
@@ -116,6 +121,7 @@ describe('ScenarioPresets', () => {
         onMeteoraStateSelect={onMeteoraStateSelect}
         onRaydiumStateSelect={vi.fn()}
         onPancakeswapStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Meteora state/i }));
@@ -136,6 +142,7 @@ describe('ScenarioPresets', () => {
         onPmmFairValueSelect={vi.fn()}
         onWhirlpoolStateSelect={vi.fn()}
         onMeteoraStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /Raydium state/i }));
@@ -156,10 +163,32 @@ describe('ScenarioPresets', () => {
         onPmmFairValueSelect={vi.fn()}
         onWhirlpoolStateSelect={vi.fn()}
         onMeteoraStateSelect={vi.fn()}
+        onMarketMoveSelect={vi.fn()}
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /PancakeSwap state/i }));
 
     expect(onPancakeswapStateSelect).toHaveBeenCalledOnce();
+  });
+
+  it('opens the market move preset', () => {
+    const onMarketMoveSelect = vi.fn();
+
+    render(
+      <ScenarioPresets
+        onPumpGraduationSelect={vi.fn()}
+        onPumpSwapPriceShockSelect={vi.fn()}
+        onPhoenixStateSelect={vi.fn()}
+        onMarketMoveSelect={onMarketMoveSelect}
+        onPmmFairValueSelect={vi.fn()}
+        onWhirlpoolStateSelect={vi.fn()}
+        onMeteoraStateSelect={vi.fn()}
+        onRaydiumStateSelect={vi.fn()}
+        onPancakeswapStateSelect={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Market move/i }));
+
+    expect(onMarketMoveSelect).toHaveBeenCalledOnce();
   });
 });
