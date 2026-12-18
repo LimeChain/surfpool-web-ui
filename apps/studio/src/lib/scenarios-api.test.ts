@@ -1,17 +1,48 @@
+import { address, getAddressDecoder, getAddressEncoder } from '@solana/kit';
 import { LosslessNumber } from 'lossless-json';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callMCPTool, fetchMCPTools } from './ai-client';
 import {
+  ACTIVE_ID_OFFSET,
+  BIN_ARRAY_DISCRIMINATOR,
+  BIN_ARRAY_LEN,
+  BIN_STEP_OFFSET,
+  LB_PAIR_DISCRIMINATOR,
+  LB_PAIR_LEN,
+  METEORA_DLMM_PROGRAM_ID,
+} from './meteora-price-shock';
+import {
+  AMM_CONFIG_LEN,
+  AMM_CONFIG_OFFSET,
+  PANCAKESWAP_CLMM_PROGRAM_ID,
+  POOL_STATE_LEN as PANCAKESWAP_POOL_STATE_LEN,
+  TICK_SPACING_OFFSET as PANCAKESWAP_TICK_SPACING_OFFSET,
+  POOL_STATE_DISCRIMINATOR,
+  SQRT_PRICE_X64_OFFSET,
+} from './pancakeswap-price-shock';
+import {
   buildAiPrompt,
   buildUpdatePayload,
   createdScenarioIdFromToolResult,
+  createMeteoraDammV2FeeScenario,
+  createMeteoraDammV2PriceShockScenario,
+  createMeteoraPairHaltScenario,
+  createMeteoraPriceShockScenario,
+  createPancakeswapClmmFeeTierScenario,
+  createPancakeswapPriceShockScenario,
   createPhoenixCollateralLiquidationScenario,
   createPhoenixMaintenanceMarginScenario,
   createPhoenixMarketMoveScenario,
   createPhoenixOraclePriceScenario,
   createPumpGraduationScenario,
   createPumpSwapPriceShockScenario,
+  createRaydiumAmmPoolStatusScenario,
+  createRaydiumClmmFeeTierScenario,
+  createRaydiumClmmPriceShockScenario,
+  createRaydiumCpmmPriceShockScenario,
   createScenarioPayload,
+  createWhirlpoolFeeRateScenario,
+  createWhirlpoolPriceShockScenario,
   fetchDynamicRefOptions,
   fetchPhoenixTraderPositions,
   flattenOverrideValues,
@@ -24,6 +55,16 @@ import {
   toScenarioNumber,
 } from './scenarios-api';
 import type { Scenario } from './scenarios-data';
+import {
+  LIQUIDITY_OFFSET,
+  POOL_STATE_LEN,
+  SQRT_PRICE_OFFSET,
+  TICK_ARRAY_DISCRIMINATOR,
+  TICK_ARRAY_LEN,
+  TICK_SPACING_OFFSET,
+  WHIRLPOOL_DISCRIMINATOR,
+  WHIRLPOOL_PROGRAM_ID,
+} from './whirlpool-price-shock';
 
 vi.mock('./ai-client', () => ({
   callMCPTool: vi.fn(),
@@ -381,6 +422,604 @@ describe('fetchDynamicRefOptions', () => {
   });
 });
 
+describe('Whirlpool scenarios', () => {
+  const pool = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE';
+  const poolData = new Uint8Array(POOL_STATE_LEN);
+  poolData.set(WHIRLPOOL_DISCRIMINATOR);
+  new DataView(poolData.buffer).setUint16(TICK_SPACING_OFFSET, 1, true);
+  new DataView(poolData.buffer).setBigUint64(SQRT_PRICE_OFFSET + 8, BigInt(1), true);
+  new DataView(poolData.buffer).setBigUint64(LIQUIDITY_OFFSET, BigInt(1000), true);
+  const tickArrayData = new Uint8Array(TICK_ARRAY_LEN);
+  tickArrayData.set(TICK_ARRAY_DISCRIMINATOR);
+
+  async function respond(url: string, init?: RequestInit): Promise<Response> {
+    if (url === 'http://studio/v1/scenarios/templates') return jsonResponse([{ id: 'whirlpool-pool-state' }]);
+    if (url === 'http://studio/v1/scenarios') return jsonResponse({ id: 'scenario-id' });
+    const [addresses] = JSON.parse(init?.body as string).params;
+    const value = (addresses as string[]).map((address) => {
+      const data = address === pool ? poolData : tickArrayData;
+      return { owner: WHIRLPOOL_PROGRAM_ID, data: [Buffer.from(data).toString('base64'), 'base64'] };
+    });
+    return jsonResponse({ jsonrpc: '2.0', id: 1, result: { value } });
+  }
+
+  function respondWithPool(account: { owner: string; data: Uint8Array }) {
+    return async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url !== 'http://rpc') return respond(url, init);
+      const value = [{ owner: account.owner, data: [Buffer.from(account.data).toString('base64'), 'base64'] }];
+      return jsonResponse({ jsonrpc: '2.0', id: 1, result: { value } });
+    };
+  }
+
+  function requestBodies(url: string) {
+    return fetchMock.mock.calls.filter((call) => call[0] === url).map((call) => JSON.parse(call[1].body));
+  }
+
+  it('reads the pool and every tick array on the path, then posts price, tick and liquidity', async () => {
+    vi.stubGlobal('fetch', fetchMock.mockImplementation(respond));
+
+    await expect(createWhirlpoolPriceShockScenario('http://studio', 'http://rpc', pool, '4')).resolves.toEqual({
+      id: 'scenario-id',
+    });
+    const reads = requestBodies('http://rpc').map((body) => body.params[0] as string[]);
+    expect(reads[0]).toEqual([pool]);
+    const path = reads.slice(1).flat();
+    // Tick 0 to tick 13863 at spacing 1 covers the arrays starting at 0, 88, ... 13816.
+    expect(path).toHaveLength(158);
+    expect(path[path.length - 1]).toBe('GtpuS8hUCDTzME7YENqarRQ51uxBziaXuyMjEFAMU53R');
+    expect(requestBodies('http://studio/v1/scenarios')[0]).toMatchObject({
+      name: 'Whirlpool Price Shock (Czfq3x…)',
+      description: `Move Whirlpool pool ${pool} to 4x its price, onto tick 13863 of the tick array starting at 13816.`,
+      overrides: [
+        {
+          templateId: 'whirlpool-pool-state',
+          values: {
+            sqrt_price: BigInt(Math.round(2 ** 64 * 1.0001 ** (13863.5 / 2))).toString(),
+            tick_current_index: 13863,
+            liquidity: '1000',
+          },
+          scenarioRelativeSlot: 0,
+          label: 'Whirlpool price x4',
+          enabled: true,
+          fetchBeforeUse: true,
+          account: { pubkey: pool },
+        },
+      ],
+      tags: ['whirlpool', 'orca', 'price-shock'],
+    });
+  });
+
+  it('rejects an answer that does not hold one account per requested address', async () => {
+    const answers = [{ value: [] }, {}, { value: [null, null] }];
+    for (const [index, result] of answers.entries()) {
+      vi.stubGlobal(
+        'fetch',
+        fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+          url === 'http://rpc' ? jsonResponse({ jsonrpc: '2.0', id: 1, result }) : respond(url, init)
+        )
+      );
+
+      await expect(createWhirlpoolPriceShockScenario('http://studio', 'http://rpc', pool, '4')).rejects.toThrow(
+        `Failed to read accounts from Surfnet: expected 1 accounts, got ${['0', 'none', '2'][index]}`
+      );
+    }
+    expect(requestBodies('http://studio/v1/scenarios')).toHaveLength(0);
+  });
+
+  it('reads the pool, then posts the fee rate in hundredths of a basis point', async () => {
+    vi.stubGlobal('fetch', fetchMock.mockImplementation(respond));
+
+    await createWhirlpoolFeeRateScenario('http://studio', 'http://rpc', pool, '25');
+
+    expect(requestBodies('http://rpc').map((body) => body.params[0])).toEqual([[pool]]);
+    expect(requestBodies('http://studio/v1/scenarios')[0]).toMatchObject({
+      name: 'Whirlpool Fee Rate (Czfq3x…)',
+      overrides: [{ values: { fee_rate: 2500 }, scenarioRelativeSlot: 0, account: { pubkey: pool } }],
+      tags: ['whirlpool', 'fee-rate'],
+    });
+  });
+
+  it('refuses a fee that is not a whole number of basis points up to 600', async () => {
+    vi.stubGlobal('fetch', fetchMock.mockImplementation(respond));
+
+    for (const feeBps of ['abc', '2.5', '-1', '601', '']) {
+      await expect(createWhirlpoolFeeRateScenario('http://studio', 'http://rpc', pool, feeBps)).rejects.toThrow(
+        `fee must be a whole number of basis points up to 600, not "${feeBps}"`
+      );
+    }
+    expect(requestBodies('http://studio/v1/scenarios')).toEqual([]);
+  });
+
+  it('refuses a fee rate on an account that is not a Whirlpool pool', async () => {
+    const cases = [
+      { account: { owner: pool, data: poolData }, error: 'not the Whirlpool program' },
+      {
+        account: { owner: WHIRLPOOL_PROGRAM_ID, data: tickArrayData },
+        error: 'not the 653 bytes of a Whirlpool account',
+      },
+    ];
+    for (const { account, error } of cases) {
+      vi.stubGlobal('fetch', fetchMock.mockImplementation(respondWithPool(account)));
+
+      await expect(createWhirlpoolFeeRateScenario('http://studio', 'http://rpc', pool, '25')).rejects.toThrow(error);
+    }
+    expect(requestBodies('http://studio/v1/scenarios')).toHaveLength(0);
+  });
+});
+
+describe('Meteora scenarios', () => {
+  const pool = 'BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y';
+  const templates = () => jsonResponse([{ id: 'meteora-dlmm-pool-state', address: { pubkey: '' } }]);
+  const postedBody = (call: number) => JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string);
+
+  function rpcAccount(length: number, discriminator: number[]) {
+    const data = new Uint8Array(length);
+    data.set(discriminator);
+    if (length === LB_PAIR_LEN) {
+      new DataView(data.buffer).setInt32(ACTIVE_ID_OFFSET, -2222, true);
+      new DataView(data.buffer).setUint16(BIN_STEP_OFFSET, 10, true);
+    }
+    if (length === BIN_ARRAY_LEN) {
+      // Token X in bin -2127 of array -31, where a 1.1x rise lands.
+      new DataView(data.buffer).setBigUint64(56 + (-2127 + 31 * 70) * 144, BigInt(1), true);
+    }
+    const value = { owner: METEORA_DLMM_PROGRAM_ID, data: [Buffer.from(data).toString('base64'), 'base64'] };
+    return jsonResponse({ jsonrpc: '2.0', id: 1, result: { context: { slot: 1 }, value } });
+  }
+
+  it('reads the pool and its destination bin array, then moves active_id and its fee reference', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(rpcAccount(LB_PAIR_LEN, LB_PAIR_DISCRIMINATOR))
+      .mockResolvedValueOnce(rpcAccount(BIN_ARRAY_LEN, BIN_ARRAY_DISCRIMINATOR))
+      .mockResolvedValueOnce(templates())
+      .mockResolvedValueOnce(jsonResponse({ id: 'scenario-id' }));
+
+    const created = createMeteoraPriceShockScenario('http://studio', 'http://rpc', ` ${pool} `, ' 1.1 ');
+    await expect(created).resolves.toEqual({ id: 'scenario-id' });
+
+    expect(postedBody(0).params).toEqual([pool, { encoding: 'base64', commitment: 'confirmed' }]);
+    expect(postedBody(1).params[0]).toBe('28WnLxAM6rpjMToCVqaDys7dpiRmVUeQus1pvzGVR4G2');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'http://rpc',
+      'http://rpc',
+      'http://studio/v1/scenarios/templates',
+      'http://studio/v1/scenarios',
+    ]);
+    expect(postedBody(3)).toMatchObject({
+      name: 'Meteora DLMM Price Shock (BGm1ta…)',
+      overrides: [
+        {
+          templateId: 'meteora-dlmm-pool-state',
+          values: { active_id: -2127, 'v_parameters.index_reference': -2127 },
+          scenarioRelativeSlot: 1,
+          label: 'DLMM price x1.1',
+          enabled: true,
+          fetchBeforeUse: true,
+          account: { pubkey: pool },
+        },
+      ],
+      tags: ['meteora', 'dlmm', 'price-shock'],
+    });
+  });
+
+  it('reads a DAMM v2 pool, then posts its price and both tracked reserves', async () => {
+    const dammPool = '8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie';
+    const data = new Uint8Array(1112);
+    data.set([241, 154, 109, 4, 17, 177, 109, 188]);
+    const view = new DataView(data.buffer);
+    const setU128 = (offset: number, value: string) => {
+      view.setBigUint64(offset, BigInt(value) & ((BigInt(1) << BigInt(64)) - BigInt(1)), true);
+      view.setBigUint64(offset + 8, BigInt(value) >> BigInt(64), true);
+    };
+    setU128(360, '127179428291588464169616526569305');
+    setU128(424, '4880549731789001291');
+    setU128(440, '12236185739241331242');
+    setU128(456, '6258945984289128889');
+    const value = {
+      owner: 'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG',
+      data: [Buffer.from(data).toString('base64'), 'base64'],
+    };
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: 1, result: { context: { slot: 1 }, value } }))
+      .mockResolvedValueOnce(jsonResponse([{ id: 'meteora-damm-v2-pool-state', address: { pubkey: '' } }]))
+      .mockResolvedValueOnce(jsonResponse({ id: 'damm-scenario' }));
+
+    await expect(
+      createMeteoraDammV2PriceShockScenario('http://studio', 'http://rpc', dammPool, '1.1')
+    ).resolves.toEqual({
+      id: 'damm-scenario',
+    });
+    expect(postedBody(2).name).toBe('Meteora DAMM v2 Price Shock (8Pm2kZ…)');
+    expect(postedBody(2).overrides[0]).toMatchObject({
+      templateId: 'meteora-damm-v2-pool-state',
+      values: {
+        sqrt_price: '6564437928541476710',
+        liquidity: '127179428291588464169616526569305',
+        token_a_amount: 8980286113728,
+        token_b_amount: 629347738785,
+      },
+      scenarioRelativeSlot: 1,
+      account: { pubkey: dammPool },
+    });
+  });
+
+  it('reads a DAMM v2 pool, then posts a flat base fee', async () => {
+    const dammPool = '8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie';
+    const data = new Uint8Array(1112);
+    data.set([241, 154, 109, 4, 17, 177, 109, 188]);
+    const value = {
+      owner: 'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG',
+      data: [Buffer.from(data).toString('base64'), 'base64'],
+    };
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: 1, result: { context: { slot: 1 }, value } }))
+      .mockResolvedValueOnce(jsonResponse([{ id: 'meteora-damm-v2-pool-fees', address: { pubkey: '' } }]))
+      .mockResolvedValueOnce(jsonResponse({ id: 'fee-scenario' }));
+
+    await expect(
+      createMeteoraDammV2FeeScenario('http://studio', 'http://rpc', ` ${dammPool} `, ' 500 ')
+    ).resolves.toEqual({ id: 'fee-scenario' });
+    expect(postedBody(0).params[0]).toBe(dammPool);
+    expect(postedBody(2).overrides[0]).toMatchObject({
+      templateId: 'meteora-damm-v2-pool-fees',
+      values: {
+        'pool_fees.base_fee.base_fee_info.data.0': 128,
+        'pool_fees.base_fee.base_fee_info.data.1': 240,
+        'pool_fees.base_fee.base_fee_info.data.2': 250,
+        'pool_fees.base_fee.base_fee_info.data.3': 2,
+        'pool_fees.base_fee.base_fee_info.data.7': 0,
+        'pool_fees.base_fee.base_fee_info.data.24': 0,
+        'pool_fees.base_fee.base_fee_info.data.31': 0,
+      },
+      scenarioRelativeSlot: 0,
+      fetchBeforeUse: true,
+      account: { pubkey: dammPool },
+    });
+    expect(Object.keys(postedBody(2).overrides[0].values)).toHaveLength(16);
+  });
+
+  it('rejects a DAMM v2 fee outside 1 to 5000 basis points before any request', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      createMeteoraDammV2FeeScenario(
+        'http://studio',
+        'http://rpc',
+        '8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie',
+        '6000'
+      )
+    ).rejects.toThrow('whole number of basis points');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('posts a status override for a pair halt', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockResolvedValueOnce(templates()).mockResolvedValueOnce(jsonResponse({ id: 'scenario-id' }));
+
+    await expect(createMeteoraPairHaltScenario('http://studio', ` ${pool} `)).resolves.toEqual({ id: 'scenario-id' });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://studio/v1/scenarios/templates');
+    expect(postedBody(1)).toMatchObject({
+      name: 'Meteora Pair Halt (BGm1ta…)',
+      overrides: [{ values: { status: 1 }, scenarioRelativeSlot: 0, fetchBeforeUse: true, account: { pubkey: pool } }],
+      tags: ['meteora', 'pair-halt'],
+    });
+  });
+
+  it('rejects an invalid pair address before any request', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(createMeteoraPairHaltScenario('http://studio', 'not-a-pool')).rejects.toThrow(
+      'Invalid pool address: not-a-pool'
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Raydium scenarios', () => {
+  const pool = '3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv';
+  const clmm = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK';
+  const accounts = (...data: Uint8Array[]) =>
+    jsonResponse({
+      result: {
+        value: data.map((bytes) => ({ owner: clmm, data: [Buffer.from(bytes).toString('base64'), 'base64'] })),
+      },
+    });
+  const postedOverride = (call: number) =>
+    JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string).overrides[0];
+  const feeTierConfig = getAddressDecoder().decode(new Uint8Array(32).fill(8));
+  const feeTierPool = () => {
+    const data = new Uint8Array(1544);
+    data.set([247, 237, 227, 245, 215, 195, 222, 70]);
+    data.set(new Uint8Array(32).fill(8), 9);
+    return data;
+  };
+
+  it('reads the pool and every tick array on the path, then posts price, tick and liquidity', async () => {
+    const poolData = new Uint8Array(1544);
+    poolData.set([247, 237, 227, 245, 215, 195, 222, 70]);
+    const view = new DataView(poolData.buffer);
+    view.setUint16(235, 1, true);
+    view.setBigUint64(253, BigInt('6404133718641369980'), true);
+    view.setInt32(269, -21160, true);
+    view.setBigUint64(237, BigInt(1000), true);
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-clmm-pool-state', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(accounts(poolData))
+      .mockResolvedValueOnce(accounts(new Uint8Array(10240)))
+      .mockResolvedValueOnce(jsonResponse({ id: 'shock' }));
+
+    await expect(createRaydiumClmmPriceShockScenario('http://studio', 'http://rpc', pool, '1.001')).resolves.toEqual({
+      id: 'shock',
+    });
+    // Ticks -21160 and -21150 share the array starting at -21180, so the path is that one array.
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).params[0]).toEqual([
+      'GamghVsuRYt6yuHQyapXxx6wXYNvRTKiVUpr9FimGLKK',
+    ]);
+    expect(postedOverride(3)).toMatchObject({
+      templateId: 'raydium-clmm-pool-state',
+      values: { sqrt_price_x64: '6407478040978012160', tick_current: -21150, liquidity: '1000' },
+      scenarioRelativeSlot: 1,
+      account: { pubkey: pool },
+    });
+  });
+
+  it('reads the CPMM pool and both vaults, then posts both vault balances', async () => {
+    const cpmmPool = 'Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp';
+    const vaults = [1, 2].map((byte) => getAddressDecoder().decode(new Uint8Array(32).fill(byte)));
+    const poolData = new Uint8Array(637);
+    poolData.set([247, 237, 227, 245, 215, 195, 222, 70]);
+    poolData.set(new Uint8Array(32).fill(1), 72);
+    poolData.set(new Uint8Array(32).fill(2), 104);
+    const vault = (amount: number) => {
+      const data = new Uint8Array(165);
+      new DataView(data.buffer).setBigUint64(64, BigInt(amount), true);
+      return data;
+    };
+    const owned = (owner: string, ...data: Uint8Array[]) =>
+      jsonResponse({
+        result: { value: data.map((bytes) => ({ owner, data: [Buffer.from(bytes).toString('base64'), 'base64'] })) },
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'spl-token-account-balance', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(owned('CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C', poolData))
+      .mockResolvedValueOnce(owned('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', vault(1_000_000), vault(4_000_000)))
+      .mockResolvedValueOnce(jsonResponse({ id: 'cpmm' }));
+
+    await expect(createRaydiumCpmmPriceShockScenario('http://studio', 'http://rpc', cpmmPool, '4')).resolves.toEqual({
+      id: 'cpmm',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).params[0]).toEqual(vaults);
+    const posted = JSON.parse(fetchMock.mock.calls[3][1].body).overrides;
+    expect(posted.map((override: any) => [override.account.pubkey, override.values.amount])).toEqual([
+      [vaults[0], 500_000],
+      [vaults[1], 8_000_000],
+    ]);
+  });
+
+  it('posts an AMM v4 pool status override on the given pool', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-amm-pool-state', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(jsonResponse({ id: 'status' }));
+
+    await expect(createRaydiumAmmPoolStatusScenario('http://studio', pool, '2')).resolves.toEqual({ id: 'status' });
+    expect(postedOverride(1)).toMatchObject({
+      templateId: 'raydium-amm-pool-state',
+      values: { status: 2 },
+      account: { pubkey: pool },
+    });
+  });
+
+  it('rejects an invalid AMM v4 pool address before reading templates', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(createRaydiumAmmPoolStatusScenario('http://studio', 'not-a-pool', '2')).rejects.toThrow(
+      'Invalid pool address: not-a-pool'
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a getMultipleAccounts reply that is shorter than the request', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-clmm-pool-state', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(accounts());
+
+    await expect(createRaydiumClmmPriceShockScenario('http://studio', 'http://rpc', pool, '1.001')).rejects.toThrow(
+      'The surfnet returned 0 accounts for 1 requested'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the pool's AmmConfig and posts the new trade fee on that account", async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-clmm-amm-config', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(accounts(feeTierPool()))
+      .mockResolvedValueOnce(accounts(new Uint8Array(117)))
+      .mockResolvedValueOnce(jsonResponse({ id: 'fee' }));
+
+    await expect(createRaydiumClmmFeeTierScenario('http://studio', 'http://rpc', pool, '10')).resolves.toEqual({
+      id: 'fee',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).params[0]).toEqual([feeTierConfig]);
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body).name).toBe('Raydium CLMM Fee Tier 10 bps (3ucNos…)');
+    expect(postedOverride(3)).toMatchObject({
+      templateId: 'raydium-clmm-amm-config',
+      values: { trade_fee_rate: 1000 },
+      account: { pubkey: feeTierConfig },
+      fetchBeforeUse: true,
+    });
+  });
+
+  it('rejects a fee tier pool owned by another program', async () => {
+    const tokenProgram = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-clmm-amm-config', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          result: { value: [{ owner: tokenProgram, data: [Buffer.from(feeTierPool()).toString('base64'), 'base64'] }] },
+        })
+      );
+
+    await expect(createRaydiumClmmFeeTierScenario('http://studio', 'http://rpc', pool, '10')).rejects.toThrow(
+      `${pool} is owned by ${tokenProgram}, not the CLMM program`
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a fee that is not whole basis points below 10000', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    for (const fee of ['abc', '0.07', '20000']) {
+      await expect(createRaydiumClmmFeeTierScenario('http://studio', 'http://rpc', pool, fee)).rejects.toThrow(
+        'fee must be a whole number of basis points below 10000'
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an AmmConfig of the wrong size', async () => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse([{ id: 'raydium-clmm-amm-config', address: { type: 'pubkey' } }]))
+      .mockResolvedValueOnce(accounts(feeTierPool()))
+      .mockResolvedValueOnce(accounts(new Uint8Array(1544)));
+
+    await expect(createRaydiumClmmFeeTierScenario('http://studio', 'http://rpc', pool, '10')).rejects.toThrow(
+      `${feeTierConfig} is 1544 bytes, not an AmmConfig`
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('PancakeSwap scenarios', () => {
+  const owner = PANCAKESWAP_CLMM_PROGRAM_ID;
+  const base64 = (data: Uint8Array) => [btoa(String.fromCharCode(...data)), 'base64'];
+
+  it('reads the pool and its tick array, then posts a pool state override', async () => {
+    const pool = 'DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ';
+    const data = new Uint8Array(PANCAKESWAP_POOL_STATE_LEN);
+    data.set(POOL_STATE_DISCRIMINATOR);
+    new DataView(data.buffer).setUint16(PANCAKESWAP_TICK_SPACING_OFFSET, 1, true);
+    new DataView(data.buffer).setBigUint64(SQRT_PRICE_X64_OFFSET + 8, BigInt(1), true);
+    new DataView(data.buffer).setBigUint64(237, BigInt(1000), true);
+    // Tick 0 to tick 13863 at spacing 1 covers the arrays starting at 0, 60, ... 13860.
+    const path = Array.from({ length: 232 }, () => ({ owner, data: base64(new Uint8Array(10240)) }));
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ result: { value: [{ owner, data: base64(data) }] } }))
+      .mockResolvedValueOnce(jsonResponse({ result: { value: path.slice(0, 100) } }))
+      .mockResolvedValueOnce(jsonResponse({ result: { value: path.slice(100, 200) } }))
+      .mockResolvedValueOnce(jsonResponse({ result: { value: path.slice(200) } }))
+      .mockResolvedValueOnce(jsonResponse({ id: 'scenario-id' }));
+
+    await expect(createPancakeswapPriceShockScenario('http://studio', 'http://rpc', pool, '4')).resolves.toEqual({
+      id: 'scenario-id',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).params[0]).toEqual([pool]);
+    expect(fetchMock.mock.calls[4][0]).toBe('http://studio/v1/scenarios');
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body).overrides[0]).toMatchObject({
+      templateId: 'pancakeswap-clmm-pool-state',
+      values: { sqrt_price_x64: '36893235907517251584', tick_current: 13863, liquidity: '1000' },
+      scenarioRelativeSlot: 1,
+      fetchBeforeUse: true,
+      account: { pubkey: pool },
+    });
+  });
+
+  it('refuses a reply with fewer accounts than it asked for', async () => {
+    const pool = 'DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ';
+    const data = new Uint8Array(PANCAKESWAP_POOL_STATE_LEN);
+    data.set(POOL_STATE_DISCRIMINATOR);
+    new DataView(data.buffer).setUint16(PANCAKESWAP_TICK_SPACING_OFFSET, 1, true);
+    new DataView(data.buffer).setBigUint64(SQRT_PRICE_X64_OFFSET + 8, BigInt(1), true);
+    // Tick 0 to tick 99 at spacing 1 covers the arrays starting at 0 and 60.
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ result: { value: [{ owner, data: base64(data) }] } }))
+      .mockResolvedValueOnce(jsonResponse({ result: { value: [null] } }));
+
+    await expect(createPancakeswapPriceShockScenario('http://studio', 'http://rpc', pool, '1.01')).rejects.toThrow(
+      'Failed to read accounts from the surfnet: asked for 2 accounts, got 1'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('fee tier', () => {
+    const pool = 'DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ';
+    const config = 'HZzqEWHEvSiqYt6PxxLs7zXETmqGuryqfmvggjAkqisp';
+    const poolData = new Uint8Array(PANCAKESWAP_POOL_STATE_LEN);
+    poolData.set(POOL_STATE_DISCRIMINATOR);
+    poolData.set(getAddressEncoder().encode(address(config)), AMM_CONFIG_OFFSET);
+
+    it('posts a fee override against the AmmConfig the pool points to', async () => {
+      vi.stubGlobal('fetch', fetchMock);
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ result: { value: [{ owner, data: base64(poolData) }] } }))
+        .mockResolvedValueOnce(
+          jsonResponse({ result: { value: [{ owner, data: base64(new Uint8Array(AMM_CONFIG_LEN)) }] } })
+        )
+        .mockResolvedValueOnce(jsonResponse({ id: 'scenario-id' }));
+
+      await expect(createPancakeswapClmmFeeTierScenario('http://studio', 'http://rpc', pool, '1000')).resolves.toEqual({
+        id: 'scenario-id',
+      });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).params[0]).toEqual([config]);
+      expect(fetchMock.mock.calls[2][0]).toBe('http://studio/v1/scenarios');
+      const scenario = JSON.parse(fetchMock.mock.calls[2][1].body);
+      expect(scenario.name).toBe('PancakeSwap CLMM Fee Tier 1000 bps (DJNtGu…)');
+      expect(scenario.overrides[0]).toMatchObject({
+        templateId: 'pancakeswap-clmm-amm-config',
+        values: { trade_fee_rate: 100000 },
+        fetchBeforeUse: true,
+        account: { pubkey: config },
+      });
+    });
+
+    it('refuses a pool the CLMM program does not own', async () => {
+      const otherProgram = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK';
+      vi.stubGlobal('fetch', fetchMock);
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ result: { value: [{ owner: otherProgram, data: base64(poolData) }] } })
+      );
+
+      await expect(createPancakeswapClmmFeeTierScenario('http://studio', 'http://rpc', pool, '1000')).rejects.toThrow(
+        `${pool} is owned by ${otherProgram}`
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a fee that is not whole basis points below 10000', async () => {
+      vi.stubGlobal('fetch', fetchMock);
+      for (const fee of ['abc', '0.07', '20000']) {
+        await expect(createPancakeswapClmmFeeTierScenario('http://studio', 'http://rpc', pool, fee)).rejects.toThrow(
+          'fee must be a whole number of basis points below 10000'
+        );
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses an AmmConfig of the wrong size', async () => {
+      vi.stubGlobal('fetch', fetchMock);
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ result: { value: [{ owner, data: base64(poolData) }] } }))
+        .mockResolvedValueOnce(jsonResponse({ result: { value: [{ owner, data: base64(new Uint8Array(100)) }] } }));
+
+      await expect(createPancakeswapClmmFeeTierScenario('http://studio', 'http://rpc', pool, '1000')).rejects.toThrow(
+        `${config} is 100 bytes, not the ${AMM_CONFIG_LEN} bytes of a AmmConfig`
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
 describe('createScenarioPayload', () => {
   it('returns correct shape with empty overrides and tags', () => {
     const result = createScenarioPayload(baseScenario);
@@ -420,7 +1059,7 @@ describe('buildUpdatePayload', () => {
             action: 'SOL/USD = $85',
             fetchBeforeUse: true,
             overrides: { 'price_message.price': 8500000000, feed_id: '0xef0d' },
-            modifiedFields: ['price_message.price'],
+            modifiedFields: ['price_message.price', 'feed_id'],
             account: { pda: { programId: 'pyth', seeds: [] } },
           },
         ],
@@ -471,6 +1110,24 @@ describe('buildUpdatePayload', () => {
     expect(override.values).toEqual({ 'price_message.price': 8500000000, feed_id: '0xef0d' });
     expect(override.fetchBeforeUse).toBe(true);
     expect(override.account).toEqual({ pda: { programId: 'pyth', seeds: [] } });
+  });
+
+  it('sends keepAlive only as [], never as a boolean or a non-empty array', () => {
+    const payloadWith = (keepAlive: unknown) => {
+      const action = {
+        ...loadedScenario.steps![0].actions![0],
+        keepAlive: keepAlive as unknown[],
+        original: { keepAlive },
+      };
+      const scenario = { ...loadedScenario, steps: [{ ...loadedScenario.steps![0], actions: [action] }] };
+      return buildUpdatePayload(scenario).overrides[0];
+    };
+
+    expect(buildUpdatePayload(baseScenario).overrides[0]).not.toHaveProperty('keepAlive');
+    expect(payloadWith([]).keepAlive).toEqual([]);
+    expect(payloadWith([{ template: 'fresh' }])).not.toHaveProperty('keepAlive');
+    expect(payloadWith(false)).not.toHaveProperty('keepAlive');
+    expect(payloadWith(true)).not.toHaveProperty('keepAlive');
   });
 
   it('preserves the scenario tags', () => {
@@ -575,6 +1232,20 @@ describe('buildAiPrompt', () => {
   it('appends protocol names when protocols selected', () => {
     const result = buildAiPrompt('create a scenario', new Set(['pyth', 'raydium']));
     expect(result).toContain('Use only these protocols: Pyth, Raydium.');
+  });
+
+  it('adds the featured GoonFi account addresses', () => {
+    const result = buildAiPrompt('set the SOL/USDC USDC vault to 5 USDC', new Set(['goonfi']));
+
+    expect(result).toContain('oracle 7yecFG22heommABQ5svcbQLK1Ua4ZrJsHPiktZ17jfm3');
+    expect(result).toContain('USDC vault EunHLeqeJKvxnCPQSytnBP63HJVk2fbHceiKKpngyAo8');
+  });
+
+  it('adds the featured HumidiFi account addresses', () => {
+    const result = buildAiPrompt('set the SOL/USDC USDC vault to 5 USDC', new Set(['humidifi']));
+
+    expect(result).toContain('market FksffEqnBRixYGR791Qw2MgdU7zNCpHVFYBL4Fa4qVuH');
+    expect(result).toContain('USDC vault 3RWFAQBRkNGq7CMGcTLK3kXDgFTe9jgMeFYqk8nHwcWh');
   });
 
   it('adds the featured SolFi account addresses', () => {
@@ -743,10 +1414,11 @@ describe('scenarioDownloadFile', () => {
 });
 
 describe('flattenOverrideValues', () => {
-  // The account-shaped editing state: values edited in the UI sit nested under
-  // price_message, while feed_id (constant_ref) and posted_slot live at the top level.
+  // The account-shaped editing state: the account as the editor read it, with the
+  // feed_id selection and the edited fields written into it.
   const editedAccountData = {
     feed_id: '0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
+    write_authority: 'G6EoTTTgpkNBtVXo96EQp2m6uwwVh2Kt6YidjkmQqoha',
     posted_slot: 111111111,
     price_message: {
       price: 5000000000,
@@ -763,7 +1435,6 @@ describe('flattenOverrideValues', () => {
       'price_message.publish_time',
     ]);
     expect(result).toEqual({
-      feed_id: '0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
       posted_slot: 111111111,
       'price_message.price': 5000000000,
       'price_message.conf': 500000000,
@@ -771,10 +1442,55 @@ describe('flattenOverrideValues', () => {
     });
   });
 
-  it('keeps top-level values that are not in modifiedFields, like constant_ref selections', () => {
-    const result = flattenOverrideValues(editedAccountData, ['price_message.price']);
-    expect(result.feed_id).toBe(editedAccountData.feed_id);
-    expect(result.posted_slot).toBe(111111111);
+  it('sends only a nested edited field, not the top-level fields of the account read', () => {
+    expect(flattenOverrideValues(editedAccountData, ['price_message.price'])).toEqual({
+      'price_message.price': 5000000000,
+    });
+  });
+
+  it('sends a selected constant_ref value together with the edited fields', () => {
+    expect(flattenOverrideValues(editedAccountData, ['feed_id', 'price_message.price'])).toEqual({
+      feed_id: editedAccountData.feed_id,
+      'price_message.price': 5000000000,
+    });
+  });
+
+  it('sends only the one edited top-level field of an account snapshot', () => {
+    const pool = {
+      name: 'Pool',
+      bump: 252,
+      aum_usd: 1234567890,
+      aum_usd_updated_at: 1762700000,
+      custodies: ['custody-sol', 'custody-usdc'],
+      max_lp_token_price_change_bps: 25,
+      limit: { max_aum_usd: 1 },
+    };
+    expect(flattenOverrideValues(pool, ['max_lp_token_price_change_bps'])).toEqual({
+      max_lp_token_price_change_bps: 25,
+    });
+  });
+
+  it('sends no value of an account snapshot when nothing was edited', () => {
+    expect(flattenOverrideValues(editedAccountData, [])).toEqual({});
+  });
+
+  it('ignores a path that names an inherited property, not a field of the account', () => {
+    expect(flattenOverrideValues(editedAccountData, ['constructor', 'price_message.toString'])).toEqual({});
+  });
+
+  it('resolves an edited path through an array entry', () => {
+    const scope = { prices: [{ price: { value: 1 } }, { price: { value: 2 } }], tokens: 512 };
+    expect(flattenOverrideValues(scope, ['prices.1.price.value'])).toEqual({ 'prices.1.price.value': 2 });
+  });
+
+  it('keeps every value of a loaded override, which owns all its keys', () => {
+    const values = {
+      'price_message.price': 123,
+      posted_slot: 7,
+      feed_id: '0xef0d',
+      'prices.3.price.value': new LosslessNumber('10103697788335729001'),
+    };
+    expect(flattenOverrideValues(values, Object.keys(values))).toEqual(values);
   });
 
   it('passes through values already flat from the backend without modifiedFields', () => {
@@ -799,7 +1515,7 @@ describe('flattenOverrideValues', () => {
   });
 
   it('keeps arrays as values', () => {
-    const result = flattenOverrideValues({ feed_id: [1, 2, 3] }, []);
+    const result = flattenOverrideValues({ feed_id: [1, 2, 3] }, ['feed_id']);
     expect(result.feed_id).toEqual([1, 2, 3]);
   });
 
@@ -834,7 +1550,10 @@ describe('u64 precision across the edit/save flow (path 2)', () => {
   });
 
   it('flattenOverrideValues treats a LosslessNumber as a value, not a nested object', () => {
-    const flat = flattenOverrideValues({ sqrt_price: new LosslessNumber(EXACT), nested: { a: 1 } }, []);
+    const flat = flattenOverrideValues({ sqrt_price: new LosslessNumber(EXACT), nested: { a: 1 } }, [
+      'sqrt_price',
+      'nested',
+    ]);
     expect(String(flat.sqrt_price)).toBe(EXACT);
     expect(flat.nested).toBeUndefined();
   });
@@ -843,7 +1562,8 @@ describe('u64 precision across the edit/save flow (path 2)', () => {
     const getJson =
       `[{"id":"s","name":"n","overrides":[{"id":"o","templateId":"t",` + `"values":{"sqrt_price":${EXACT}}}]}]`;
     const scenarios = parseScenariosJson(getJson) as Array<{ overrides: Array<{ values: Record<string, unknown> }> }>;
-    const flat = flattenOverrideValues(scenarios[0].overrides[0].values, []);
+    const { values } = scenarios[0].overrides[0];
+    const flat = flattenOverrideValues(values, Object.keys(values));
     const patchBody = serializeScenarioJson({ id: 's', overrides: [{ values: flat }] });
     expect(patchBody).toContain(EXACT);
   });

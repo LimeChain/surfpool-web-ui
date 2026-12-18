@@ -34,29 +34,6 @@
       ]
     },
     {
-      "id": "switchboard",
-      "title": "Switchboard",
-      "description": "Override oracle aggregators and randomness",
-      "icon_url": "/assets/switchboard.svg",
-      "actions": [
-        {
-          "id": "switchboard_set_feed_value",
-          "title": "Set Feed Result",
-          "description": "Override oracle feed output with custom values"
-        },
-        {
-          "id": "switchboard_set_vrf",
-          "title": "Set VRF Output",
-          "description": "Override random number generation for deterministic testing of games, raffles, or lotteries"
-        },
-        {
-          "id": "switchboard_set_update_interval",
-          "title": "Set Update Interval",
-          "description": "Control feed freshness to test stale data handling"
-        }
-      ]
-    },
-    {
       "id": "jupiter",
       "title": "Jupiter",
       "description": "Override DEX routing and swap quotes",
@@ -127,34 +104,6 @@
           "id": "orca_set_fee_growth",
           "title": "Set Accumulated Fees",
           "description": "Override trading fee accumulation"
-        }
-      ]
-    },
-    {
-      "id": "drift",
-      "title": "Drift Protocol",
-      "description": "Override perpetual futures states",
-      "icon_url": "/assets/drift.svg",
-      "actions": [
-        {
-          "id": "drift_set_position_size",
-          "title": "Set Position Size",
-          "description": "Override position notional value to test max leverage"
-        },
-        {
-          "id": "drift_set_collateral",
-          "title": "Set Collateral",
-          "description": "Override account collateral to test liquidation thresholds"
-        },
-        {
-          "id": "drift_set_funding_rate",
-          "title": "Set Funding Rate",
-          "description": "Override perpetual funding to test payment scenarios"
-        },
-        {
-          "id": "drift_trigger_liquidation",
-          "title": "Force Liquidation",
-          "description": "Make position liquidatable to test liquidation mechanics"
         }
       ]
     },

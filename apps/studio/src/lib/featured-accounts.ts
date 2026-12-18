@@ -1,5 +1,7 @@
 import type { TokenSelectorOption } from '@/components/svm/token-selector-options';
 import { BISONFI_FEATURED } from './pmms/bisonfi';
+import { GOONFI_FEATURED } from './pmms/goonfi';
+import { HUMIDIFI_FEATURED } from './pmms/humidifi';
 import { SCORCH_FEATURED } from './pmms/scorch';
 import { SOLFI_FEATURED } from './pmms/solfi';
 
@@ -22,7 +24,13 @@ export type FeaturedProtocol = {
 };
 
 // Each protocol keeps its accounts and AI context in its own file and is registered here.
-const FEATURED_PROTOCOLS: readonly FeaturedProtocol[] = [SOLFI_FEATURED, BISONFI_FEATURED, SCORCH_FEATURED];
+const FEATURED_PROTOCOLS: readonly FeaturedProtocol[] = [
+  GOONFI_FEATURED,
+  HUMIDIFI_FEATURED,
+  SOLFI_FEATURED,
+  BISONFI_FEATURED,
+  SCORCH_FEATURED,
+];
 
 const FEATURED_ACCOUNTS = new Map<string, FeaturedAccounts>(
   FEATURED_PROTOCOLS.flatMap(({ templates }) => Object.entries(templates))
