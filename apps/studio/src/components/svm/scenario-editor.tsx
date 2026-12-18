@@ -151,6 +151,7 @@ const ENABLED_PROTOCOLS = [
   'Phoenix Eternal',
   'Meteora',
   'PancakeSwap',
+  'OnRe',
 ];
 
 // Kamino ships six programs. Collapse them behind one icon and let the panel

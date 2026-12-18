@@ -193,6 +193,23 @@ describe('AIHeader', () => {
     expect(prompt).not.toContain('chainlink-data-feed');
   });
 
+  it('sends the OnRe chip to the model limited to OnRe', async () => {
+    vi.mocked(getApiKey).mockReturnValue('test-api-key');
+    vi.mocked(streamAIResponse).mockImplementation(async function* () {
+      yield { type: 'done' as const, content: null };
+    });
+    renderWithConfig(<AIHeader />);
+
+    fireEvent.click(screen.getByText('ONyc NAV Drop'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Describe a scenario to simulate...'), { key: 'Enter' });
+
+    await waitFor(() => expect(streamAIResponse).toHaveBeenCalled());
+    const prompt = vi.mocked(streamAIResponse).mock.calls[0][1];
+    expect(prompt).toContain('ONyc');
+    expect(prompt).toContain('Use only these protocols: OnRe.');
+    expect(prompt).not.toContain('onre-offer');
+  });
+
   it('renders the model selector button', () => {
     renderWithConfig(<AIHeader />);
     expect(screen.getByLabelText('Select AI model')).toBeInTheDocument();
